@@ -1,0 +1,2186 @@
+@import "tailwindcss";
+
+:root {
+  /* Duolingo Core Theme CSS Custom Properties (Yellow / Gold Primary Accent) */
+  --complex-primary: #131f24;
+  --complex-primary-rgb: 19, 31, 36;
+  --complex-secondary: #1b2e35;
+  --complex-secondary-rgb: 27, 46, 53;
+  --complex-accent: #ffc800;
+  --complex-accent-rgb: 255, 200, 0;
+  --complex-bg: #131f24;
+  --complex-bg-rgb: 19, 31, 36;
+  --complex-card: #203843;
+  --complex-card-rgb: 32, 56, 67;
+  --complex-border: #2b4550;
+  --complex-border-rgb: 43, 69, 80;
+  --complex-text: #ffffff;
+  --complex-subtext: #ffd233;
+  --complex-subtext-rgb: 255, 210, 51;
+
+  /* Duolingo Official Color Palette Tokens */
+  --duo-yellow: #ffc800;
+  --duo-yellow-shadow: #e5a500;
+  --duo-yellow-light: #fff5d6;
+  --duo-green: #58cc02;
+  --duo-green-shadow: #46a302;
+  --duo-green-light: #d7ffb8;
+  --duo-blue: #1cb0f6;
+  --duo-blue-shadow: #1899d6;
+  --duo-blue-light: #ddf4ff;
+  --duo-orange: #ff9600;
+  --duo-orange-shadow: #e68300;
+  --duo-red: #ff4b4b;
+  --duo-red-shadow: #ea2b2b;
+  --duo-purple: #ce82ff;
+  --duo-purple-shadow: #a558dc;
+  --duo-dark-bg: #131f24;
+  --duo-card-bg: #203843;
+  --duo-card-border: #2b4550;
+  --duo-card-shadow: #182830;
+}
+
+@font-face {
+  font-family: 'UthmanicHafs';
+  src: url('/fonts/UthmanicHafs.woff2') format('woff2'),
+       url('/fonts/UthmanicHafs.ttf') format('truetype');
+  font-weight: normal;
+  font-style: normal;
+  font-display: swap;
+}
+
+@layer base {
+  html, body {
+    width: 100%;
+    max-width: 100%;
+    overflow-x: clip !important;
+    position: relative;
+    margin: 0;
+    padding: 0;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  #root {
+    width: 100%;
+    max-width: 100%;
+    overflow-x: clip !important;
+    min-height: 100vh;
+    min-height: 100dvh;
+    position: relative;
+  }
+
+  body {
+    font-family: 'Tajawal', 'Cairo', 'Almarai', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    background-color: var(--complex-bg, #131f24);
+    color: var(--complex-text, #ffffff);
+    letter-spacing: -0.01em;
+  }
+  
+  .font-mushaf {
+    font-family: 'UthmanicHafs', 'Amiri Quran', 'Scheherazade New', 'Amiri', serif;
+    font-feature-settings: "liga" 1, "clig" 1, "calt" 1, "ccmp" 1, "mark" 1, "mkmk" 1;
+    font-variant-ligatures: common-ligatures contextual;
+    text-rendering: optimizeLegibility;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .font-quran {
+    font-family: 'Amiri Quran', 'Scheherazade New', 'Amiri', serif;
+    font-feature-settings: "liga" 1, "clig" 1, "calt" 1, "ccmp" 1, "mark" 1, "mkmk" 1;
+    text-rendering: optimizeLegibility;
+    -webkit-font-smoothing: antialiased;
+  }
+  
+  .font-heading {
+    font-family: 'Tajawal', 'Cairo', 'Almarai', sans-serif;
+    font-weight: 800;
+  }
+}
+
+@keyframes mushafFlipNextRTL {
+  0% {
+    opacity: 0.55;
+    transform: perspective(2000px) rotateY(-22deg) translateX(-18px) scale(0.985);
+    box-shadow: 35px 0 55px rgba(0, 0, 0, 0.35);
+  }
+  55% {
+    opacity: 0.96;
+    transform: perspective(2000px) rotateY(4deg) translateX(2px) scale(1.002);
+  }
+  100% {
+    opacity: 1;
+    transform: perspective(2000px) rotateY(0deg) translateX(0) scale(1);
+    box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.55);
+  }
+}
+
+@keyframes mushafFlipPrevRTL {
+  0% {
+    opacity: 0.55;
+    transform: perspective(2000px) rotateY(22deg) translateX(18px) scale(0.985);
+    box-shadow: -35px 0 55px rgba(0, 0, 0, 0.35);
+  }
+  55% {
+    opacity: 0.96;
+    transform: perspective(2000px) rotateY(-4deg) translateX(-2px) scale(1.002);
+  }
+  100% {
+    opacity: 1;
+    transform: perspective(2000px) rotateY(0deg) translateX(0) scale(1);
+    box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.55);
+  }
+}
+
+.mushaf-flip-next {
+  transform-origin: right center;
+  animation: mushafFlipNextRTL 0.46s cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.mushaf-flip-prev {
+  transform-origin: left center;
+  animation: mushafFlipPrevRTL 0.46s cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+/* ========================================================================= */
+/* UNIVERSAL DUOLINGO 3D TACTILE BUTTONS & CARDS DESIGN SYSTEM               */
+/* ========================================================================= */
+
+/* Tactile 3D pushable button base applied universally */
+button,
+a.btn,
+.btn-3d {
+  position: relative;
+  font-weight: 800;
+  border-radius: 1rem;
+  transition: transform 0.08s ease, filter 0.12s ease, border-bottom-width 0.08s ease;
+  user-select: none;
+}
+
+button:active:not(:disabled),
+a.btn:active:not(:disabled) {
+  transform: translateY(2px) !important;
+}
+
+/* Specific Duolingo 3D Button Utility Classes */
+.duo-btn-yellow,
+.duo-btn-primary {
+  background-color: var(--complex-accent, #ffc800) !important;
+  border: 2px solid var(--complex-accent, #ffc800) !important;
+  border-bottom: 4px solid var(--complex-accent-shadow, #e5a500) !important;
+  color: var(--complex-primary, #131f24) !important;
+  font-weight: 800 !important;
+  border-radius: 1rem !important;
+}
+.duo-btn-yellow:hover:not(:disabled),
+.duo-btn-primary:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+.duo-btn-yellow:active:not(:disabled),
+.duo-btn-primary:active:not(:disabled) {
+  border-bottom-width: 2px !important;
+}
+
+.duo-btn-green {
+  background-color: #58cc02 !important;
+  border: 2px solid #58cc02 !important;
+  border-bottom: 4px solid #46a302 !important;
+  color: #ffffff !important;
+  font-weight: 800 !important;
+  border-radius: 1rem !important;
+}
+.duo-btn-green:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+.duo-btn-green:active:not(:disabled) {
+  border-bottom-width: 2px !important;
+}
+
+.duo-btn-blue {
+  background-color: #1cb0f6 !important;
+  border: 2px solid #1cb0f6 !important;
+  border-bottom: 4px solid #1899d6 !important;
+  color: #ffffff !important;
+  font-weight: 800 !important;
+  border-radius: 1rem !important;
+}
+.duo-btn-blue:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+.duo-btn-blue:active:not(:disabled) {
+  border-bottom-width: 2px !important;
+}
+
+.duo-btn-red {
+  background-color: #ff4b4b !important;
+  border: 2px solid #ff4b4b !important;
+  border-bottom: 4px solid #ea2b2b !important;
+  color: #ffffff !important;
+  font-weight: 800 !important;
+  border-radius: 1rem !important;
+}
+.duo-btn-red:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+.duo-btn-red:active:not(:disabled) {
+  border-bottom-width: 2px !important;
+}
+
+.duo-btn-dark {
+  background-color: var(--complex-card, #203843) !important;
+  border: 2px solid var(--complex-border, #2b4550) !important;
+  border-bottom: 4px solid var(--complex-card-shadow, var(--complex-primary, #16262e)) !important;
+  color: var(--complex-text, #ffffff) !important;
+  font-weight: 800 !important;
+  border-radius: 1rem !important;
+}
+.duo-btn-dark:hover:not(:disabled) {
+  border-color: var(--complex-accent, #ffc800) !important;
+}
+.duo-btn-dark:active:not(:disabled) {
+  border-bottom-width: 2px !important;
+}
+
+/* Duolingo 3D Card */
+.duo-card {
+  background-color: var(--complex-card, #203843) !important;
+  border: 2px solid var(--complex-border, #2b4550) !important;
+  border-bottom: 4px solid var(--complex-card-shadow, var(--complex-primary, #16262e)) !important;
+  border-radius: 1.25rem !important;
+}
+
+/* ========================================================================= */
+/* UNIVERSAL DUOLINGO THEME OVERRIDES (Applies Across Every Component)      */
+/* ========================================================================= */
+
+/* 1. Base, Canvas & Card Backgrounds */
+.bg-\[\#022c22\],
+.bg-emerald-950,
+.bg-\[\#131f24\],
+body {
+  background-color: var(--complex-bg, #131f24) !important;
+}
+
+.bg-\[\#022c22\]\/90,
+.bg-\[\#022c22\]\/85,
+.bg-\[\#022c22\]\/80,
+.bg-\[\#022c22\]\/70,
+.bg-\[\#022c22\]\/60,
+.bg-\[\#022c22\]\/50,
+.bg-\[\#022c22\]\/40,
+.bg-emerald-950\/80,
+.bg-emerald-950\/90 {
+  background-color: rgba(var(--complex-bg-rgb, 19, 31, 36), 0.92) !important;
+}
+
+.bg-\[\#064e3b\],
+.bg-emerald-900,
+.bg-\[\#011a14\],
+.bg-\[\#03362a\],
+.bg-\[\#044334\],
+.bg-\[\#203843\] {
+  background-color: var(--complex-card, #203843) !important;
+}
+
+.bg-\[\#064e3b\]\/95,
+.bg-\[\#064e3b\]\/90,
+.bg-emerald-900\/90 {
+  background-color: rgba(var(--complex-card-rgb, 32, 56, 67), 0.96) !important;
+}
+
+.bg-\[\#064e3b\]\/85,
+.bg-\[\#064e3b\]\/80,
+.bg-\[\#064e3b\]\/75,
+.bg-\[\#064e3b\]\/70,
+.bg-emerald-900\/80,
+.bg-emerald-900\/70 {
+  background-color: rgba(var(--complex-card-rgb, 32, 56, 67), 0.88) !important;
+}
+
+.bg-\[\#064e3b\]\/65,
+.bg-\[\#064e3b\]\/60,
+.bg-\[\#064e3b\]\/55,
+.bg-\[\#064e3b\]\/50,
+.bg-emerald-900\/50 {
+  background-color: rgba(var(--complex-card-rgb, 32, 56, 67), 0.65) !important;
+}
+
+.bg-\[\#064e3b\]\/45,
+.bg-\[\#064e3b\]\/40,
+.bg-\[\#064e3b\]\/35,
+.bg-\[\#064e3b\]\/30,
+.bg-\[\#064e3b\]\/25,
+.bg-\[\#064e3b\]\/20,
+.bg-\[\#064e3b\]\/10,
+.bg-emerald-900\/30,
+.bg-emerald-900\/20 {
+  background-color: rgba(var(--complex-card-rgb, 32, 56, 67), 0.38) !important;
+}
+
+.bg-emerald-800,
+.bg-emerald-700,
+.bg-\[\#065f46\],
+.bg-\[\#2b4550\] {
+  background-color: var(--complex-border, #2b4550) !important;
+}
+
+/* 2. Duolingo Tactile 3D Buttons for Primary Action Buttons (Yellow / Gold) */
+button.bg-\[\#fbbf24\],
+button[class*="bg-[#fbbf24]"],
+button.bg-amber-400,
+button.bg-amber-500,
+button[class*="bg-amber"],
+button[class*="from-amber"],
+button[class*="from-[#fbbf24]"],
+a.bg-\[\#fbbf24\],
+a[class*="bg-[#fbbf24]"],
+a[class*="from-amber"],
+a[class*="from-[#fbbf24]"],
+label[class*="from-amber"],
+label[class*="from-[#fbbf24]"],
+.btn-primary-theme {
+  background-color: var(--complex-accent, #ffc800) !important;
+  background-image: none !important;
+  color: var(--complex-primary, #131f24) !important;
+  border-color: var(--complex-accent, #ffc800) var(--complex-accent, #ffc800) var(--complex-accent-shadow, #e5a500) var(--complex-accent, #ffc800) !important;
+  border-width: 2px 2px 4px 2px !important;
+  border-style: solid !important;
+  border-radius: 1rem !important;
+  font-weight: 800 !important;
+  box-shadow: 0 4px 14px rgba(var(--complex-accent-rgb, 255, 200, 0), 0.28) !important;
+  transition: all 0.12s cubic-bezier(0.4, 0, 0.2, 1) !important;
+}
+
+button.bg-\[\#fbbf24\]:hover,
+button[class*="bg-[#fbbf24]"]:hover,
+button.bg-amber-400:hover,
+button.bg-amber-500:hover,
+button[class*="bg-amber"]:hover,
+button[class*="from-amber"]:hover,
+button[class*="from-[#fbbf24]"]:hover,
+a[class*="from-amber"]:hover,
+a[class*="from-[#fbbf24]"]:hover,
+label[class*="from-amber"]:hover {
+  filter: brightness(1.08) !important;
+  box-shadow: 0 6px 20px rgba(var(--complex-accent-rgb, 255, 200, 0), 0.38) !important;
+}
+
+button.bg-\[\#fbbf24\]:active,
+button[class*="bg-[#fbbf24]"]:active,
+button.bg-amber-400:active,
+button.bg-amber-500:active,
+button[class*="bg-amber"]:active,
+button[class*="from-amber"]:active,
+button[class*="from-[#fbbf24]"]:active {
+  transform: translateY(2px) !important;
+  border-bottom-width: 2px !important;
+}
+
+button.bg-\[\#fbbf24\] svg,
+button[class*="bg-[#fbbf24]"] svg,
+button.bg-amber-400 svg,
+button.bg-amber-500 svg,
+button[class*="bg-amber"] svg,
+button[class*="from-amber"] svg,
+button[class*="from-[#fbbf24]"] svg,
+a[class*="from-amber"] svg,
+a[class*="from-[#fbbf24]"] svg,
+label[class*="from-amber"] svg,
+label[class*="from-[#fbbf24]"] svg {
+  color: var(--complex-primary, #131f24) !important;
+  stroke: var(--complex-primary, #131f24) !important;
+}
+
+/* Secondary Action Buttons (List items, actions, etc.) */
+button.bg-\[\#022c22\],
+button[class*="bg-[#022c22]"],
+button.bg-emerald-950,
+button[class*="bg-emerald-950"],
+button.bg-\[\#064e3b\],
+button[class*="bg-[#064e3b]"],
+button.bg-emerald-900,
+button[class*="bg-emerald-900"],
+button.bg-emerald-800,
+button[class*="bg-emerald-800"],
+a.bg-\[\#022c22\],
+a[class*="bg-[#022c22]"],
+a[class*="bg-[#064e3b]"] {
+  background-color: var(--complex-card, #203843) !important;
+  border-color: var(--complex-border, #2b4550) var(--complex-border, #2b4550) var(--complex-card-shadow, #16262e) var(--complex-border, #2b4550) !important;
+  border-width: 2px 2px 4px 2px !important;
+  border-style: solid !important;
+  border-radius: 1rem !important;
+  color: var(--complex-text, #ffffff) !important;
+  transition: all 0.12s cubic-bezier(0.4, 0, 0.2, 1) !important;
+}
+
+button.bg-\[\#022c22\]:hover,
+button[class*="bg-[#022c22]"]:hover,
+button.bg-emerald-950:hover,
+button[class*="bg-emerald-950"]:hover,
+button.bg-\[\#064e3b\]:hover,
+button[class*="bg-[#064e3b]"]:hover,
+button.bg-emerald-900:hover,
+button[class*="bg-emerald-900"]:hover,
+button.bg-emerald-800:hover {
+  background-color: var(--complex-secondary, #274452) !important;
+  border-color: var(--complex-accent, #ffc800) var(--complex-accent, #ffc800) var(--complex-accent-shadow, #cca000) var(--complex-accent, #ffc800) !important;
+}
+
+button.bg-\[\#022c22\]:active,
+button[class*="bg-[#022c22]"]:active,
+button.bg-\[\#064e3b\]:active,
+button[class*="bg-[#064e3b]"]:active {
+  transform: translateY(2px) !important;
+  border-bottom-width: 2px !important;
+}
+
+/* 3. Duolingo Badges & Translucent Indicators */
+.bg-\[\#fbbf24\]\/20,
+.bg-\[\#fbbf24\]\/10,
+.bg-\[\#fbbf24\]\/30,
+.bg-amber-400\/20,
+.bg-amber-500\/20,
+.bg-emerald-500\/20,
+.bg-emerald-500\/10 {
+  background-color: rgba(var(--complex-accent-rgb, 255, 200, 0), 0.18) !important;
+  border-color: rgba(var(--complex-accent-rgb, 255, 200, 0), 0.35) !important;
+}
+
+.bg-\[\#fbbf24\]\/20 svg,
+.bg-\[\#fbbf24\]\/10 svg,
+.bg-\[\#fbbf24\]\/30 svg,
+.bg-amber-400\/20 svg,
+.bg-amber-500\/20 svg,
+.bg-emerald-500\/20 svg {
+  color: var(--complex-accent, #ffc800) !important;
+  stroke: currentColor !important;
+}
+
+/* 4. Text & Accent Colors */
+.text-\[\#fbbf24\],
+.text-amber-300,
+.text-amber-400,
+.text-amber-500,
+.text-\[\#f59e0b\] {
+  color: var(--complex-accent, #ffc800) !important;
+}
+
+.text-\[\#064e3b\],
+.text-\[\#022c22\] {
+  color: var(--complex-accent-text, var(--complex-primary, #131f24)) !important;
+}
+
+.text-\[\#f0f9f6\],
+.text-emerald-50 {
+  color: var(--complex-text, #ffffff) !important;
+}
+
+.text-\[\#86efac\],
+.text-emerald-100,
+.text-emerald-200,
+.text-emerald-300 {
+  color: var(--complex-subtext, #ffd233) !important;
+}
+
+.text-\[\#86efac\]\/90,
+.text-\[\#86efac\]\/80,
+.text-\[\#86efac\]\/70 {
+  color: rgba(var(--complex-subtext-rgb, 255, 210, 51), 0.9) !important;
+}
+
+/* Duolingo Avatar Initial Letter Badge */
+.duo-avatar {
+  background-color: rgba(var(--complex-accent-rgb, 255, 200, 0), 0.16) !important;
+  color: var(--complex-accent, #ffc800) !important;
+  border: 2px solid var(--complex-accent, #ffc800) !important;
+  border-bottom: 4px solid var(--complex-accent-shadow, #e5a500) !important;
+  border-radius: 1.15rem !important;
+  font-weight: 900 !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  box-shadow: 0 4px 10px rgba(var(--complex-accent-rgb, 255, 200, 0), 0.2) !important;
+}
+
+.duo-avatar-accent {
+  background-color: rgba(var(--complex-accent-rgb, 255, 200, 0), 0.2) !important;
+  color: var(--complex-accent, #ffc800) !important;
+  border: 2px solid var(--complex-accent, #ffc800) !important;
+  border-bottom: 4px solid var(--complex-accent-shadow, #e5a500) !important;
+  border-radius: 1.15rem !important;
+  font-weight: 900 !important;
+}
+
+/* Duolingo Holy Quran Reader Action Button (Tactile 3D) */
+.mushaf-reader-btn,
+.mushaf-reader-btn-3d {
+  background-color: var(--complex-card, #203843) !important;
+  color: var(--complex-accent, #ffc800) !important;
+  border: 2px solid var(--complex-accent, #ffc800) !important;
+  border-bottom: 4px solid var(--complex-accent-shadow, #e5a500) !important;
+  border-radius: 1.15rem !important;
+  font-weight: 800 !important;
+  box-shadow: 0 4px 14px rgba(var(--complex-accent-rgb, 255, 200, 0), 0.22) !important;
+  transition: all 0.12s cubic-bezier(0.4, 0, 0.2, 1) !important;
+}
+.mushaf-reader-btn:hover,
+.mushaf-reader-btn-3d:hover {
+  filter: brightness(1.1) !important;
+  background-color: var(--complex-secondary, #1b2e35) !important;
+}
+.mushaf-reader-btn:active,
+.mushaf-reader-btn-3d:active {
+  transform: translateY(2px) !important;
+  border-bottom-width: 2px !important;
+}
+
+/* Duolingo Surah Progress Bar */
+.duo-progress-container {
+  background-color: var(--complex-secondary, #1b2e35) !important;
+  border: 2px solid var(--complex-border, #2b4550) !important;
+  border-bottom: 4px solid var(--complex-card-shadow, #16262e) !important;
+  border-radius: 1.5rem !important;
+}
+.duo-progress-track {
+  background-color: var(--complex-primary, #131f24) !important;
+  border: 2px solid var(--complex-border, #2b4550) !important;
+  border-radius: 9999px !important;
+  overflow: hidden !important;
+  padding: 2px !important;
+}
+.duo-progress-fill {
+  background: linear-gradient(90deg, #58cc02, var(--complex-accent, #ffc800)) !important;
+  box-shadow: 0 0 14px rgba(var(--complex-accent-rgb, 255, 200, 0), 0.6) !important;
+  border-radius: 9999px !important;
+}
+
+/* 5. Clean Duolingo Borders */
+[class*="border-emerald"],
+[class*="border-[#065f46]"],
+[class*="border-[#064e3b]"],
+[class*="border-[#011a14]"],
+[class*="border-[#03362a]"],
+[class*="border-[#044334]"] {
+  border-color: var(--complex-border, #2b4550) !important;
+}
+
+[class*="border-emerald-"][class*="/"],
+[class*="border-[#065f46]/"],
+[class*="border-[#064e3b]/"] {
+  border-color: rgba(var(--complex-border-rgb, 43, 69, 80), 0.7) !important;
+}
+
+[class*="border-[#fbbf24]"],
+[class*="border-amber"] {
+  border-color: var(--complex-accent, #ffc800) !important;
+}
+
+[class*="border-[#fbbf24]/"],
+[class*="border-amber-"][class*="/"] {
+  border-color: rgba(var(--complex-accent-rgb, 255, 200, 0), 0.5) !important;
+}
+
+/* 6. Dividers & Rings */
+.divide-\[\#065f46\],
+.divide-emerald-800 {
+  border-color: rgba(var(--complex-border-rgb, 43, 69, 80), 0.7) !important;
+}
+
+.ring-\[\#fbbf24\],
+.ring-amber-400 {
+  --tw-ring-color: var(--complex-accent, #ffc800) !important;
+}
+
+/* 7. Duolingo Gradients */
+[class*="bg-gradient-to-r"][class*="from-[#064e3b]"][class*="to-[#064e3b]"],
+[class*="bg-gradient-to-l"][class*="from-[#064e3b]"][class*="to-[#064e3b]"] {
+  background-image: linear-gradient(to right, var(--complex-card, #203843), var(--complex-primary, #131f24), var(--complex-card, #203843)) !important;
+}
+
+[class*="from-[#064e3b]"],
+[class*="from-emerald-900"],
+[class*="from-emerald-950"] {
+  --tw-gradient-from: var(--complex-card, #203843) var(--tw-gradient-from-position) !important;
+}
+
+[class*="to-[#064e3b]"],
+[class*="to-emerald-950"],
+[class*="to-emerald-900"] {
+  --tw-gradient-to: var(--complex-primary, #131f24) var(--tw-gradient-to-position) !important;
+}
+
+[class*="from-[#022c22]"] {
+  --tw-gradient-from: var(--complex-primary, #131f24) var(--tw-gradient-from-position) !important;
+}
+
+[class*="to-[#022c22]"] {
+  --tw-gradient-to: var(--complex-primary, #131f24) var(--tw-gradient-to-position) !important;
+}
+
+[class*="from-amber-400"],
+[class*="from-amber-500"] {
+  --tw-gradient-from: var(--complex-accent, #ffc800) var(--tw-gradient-from-position) !important;
+}
+
+[class*="to-amber-500"],
+[class*="to-amber-600"] {
+  --tw-gradient-to: #e5a500 var(--tw-gradient-to-position) !important;
+}
+
+/* 8. Forms, Inputs, Selects, and Textareas */
+input[type="text"],
+input[type="number"],
+input[type="search"],
+input[type="password"],
+textarea,
+select {
+  background-color: var(--complex-primary, #131f24) !important;
+  border: 2px solid var(--complex-border, #2b4550) !important;
+  border-radius: 0.875rem !important;
+  color: var(--complex-text, #ffffff) !important;
+  font-weight: 600;
+  transition: all 0.15s ease;
+}
+
+input:focus,
+textarea:focus,
+select:focus {
+  border-color: var(--complex-accent, #ffc800) !important;
+  box-shadow: 0 0 0 3px rgba(var(--complex-accent-rgb, 255, 200, 0), 0.25) !important;
+  outline: none !important;
+}
+
+select option {
+  background-color: var(--complex-primary, #131f24) !important;
+  color: #ffffff !important;
+}
+
+input[type="text"].duo-complex-input {
+  background-color: var(--complex-card, #203843) !important;
+  border-style: solid !important;
+  border-width: 2px 2px 4px 2px !important;
+  border-color: var(--complex-border, #2b4550) var(--complex-border, #2b4550) var(--complex-card-shadow, #16262e) var(--complex-border, #2b4550) !important;
+  border-radius: 1rem !important;
+  color: var(--complex-text, #ffffff) !important;
+  font-weight: 800 !important;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.14) !important;
+  transition: all 0.15s cubic-bezier(0.4, 0, 0.2, 1) !important;
+}
+
+input[type="text"].duo-complex-input::placeholder {
+  color: rgba(255, 255, 255, 0.65) !important;
+  font-weight: 700 !important;
+}
+
+input[type="text"].duo-complex-input:hover {
+  border-color: var(--complex-accent, #ffc800) var(--complex-accent, #ffc800) var(--complex-accent-shadow, #e5a500) var(--complex-accent, #ffc800) !important;
+}
+
+input[type="text"].duo-complex-input:focus {
+  background-color: var(--complex-card, #203843) !important;
+  border-style: solid !important;
+  border-width: 2px 2px 4px 2px !important;
+  border-color: var(--complex-accent, #ffc800) var(--complex-accent, #ffc800) var(--complex-accent-shadow, #e5a500) var(--complex-accent, #ffc800) !important;
+  box-shadow: 0 0 0 3px rgba(var(--complex-accent-rgb, 255, 200, 0), 0.22) !important;
+  outline: none !important;
+}
+
+/* 9. Tables */
+table th {
+  background-color: var(--complex-secondary, #1b2e35) !important;
+  color: var(--complex-accent, #ffc800) !important;
+  border-color: var(--complex-border, #2b4550) !important;
+  font-weight: 800 !important;
+}
+
+table td {
+  border-color: rgba(var(--complex-border-rgb, 43, 69, 80), 0.5) !important;
+}
+
+table tr:hover {
+  background-color: rgba(var(--complex-border-rgb, 43, 69, 80), 0.3) !important;
+}
+
+/* Duolingo 3D Complex-Themed Supervisor Attendance Records & Custom Date Picker */
+.duo-complex-records-shell {
+  background-color: var(--complex-card, #203843) !important;
+  border-style: solid !important;
+  border-width: 2px 2px 5px 2px !important;
+  border-color: var(--complex-border, #2b4550) var(--complex-border, #2b4550) var(--complex-card-shadow, #16262e) var(--complex-border, #2b4550) !important;
+  border-radius: 2rem !important;
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.28) !important;
+}
+
+.duo-complex-header-icon {
+  background-color: rgba(var(--complex-accent-rgb, 255, 200, 0), 0.16) !important;
+  border-style: solid !important;
+  border-width: 2px 2px 4px 2px !important;
+  border-color: var(--complex-accent, #ffc800) var(--complex-accent, #ffc800) var(--complex-accent-shadow, #e5a500) var(--complex-accent, #ffc800) !important;
+  color: var(--complex-accent, #ffc800) !important;
+  border-radius: 1rem !important;
+}
+
+.duo-complex-subtext {
+  color: rgba(var(--complex-subtext-rgb, 255, 210, 51), 0.92) !important;
+}
+
+/* Custom Duolingo 3D Date Picker Controls & Popover */
+.duo-complex-date-dock {
+  background-color: var(--complex-primary, #131f24) !important;
+  border-style: solid !important;
+  border-width: 2px 2px 4px 2px !important;
+  border-color: var(--complex-border, #2b4550) var(--complex-border, #2b4550) var(--complex-card-shadow, #0d161a) var(--complex-border, #2b4550) !important;
+  border-radius: 1.25rem !important;
+  padding: 0.375rem !important;
+}
+
+button.duo-complex-date-step-btn {
+  background-color: var(--complex-secondary, #1b2e35) !important;
+  border-style: solid !important;
+  border-width: 2px 2px 4px 2px !important;
+  border-color: var(--complex-border, #2b4550) var(--complex-border, #2b4550) var(--complex-secondary-shadow, var(--complex-card-shadow, #122026)) var(--complex-border, #2b4550) !important;
+  color: var(--complex-accent, #ffc800) !important;
+  border-radius: 0.875rem !important;
+  width: 2.25rem !important;
+  height: 2.25rem !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  transition: all 0.12s cubic-bezier(0.4, 0, 0.2, 1) !important;
+}
+
+button.duo-complex-date-step-btn:hover:not(:disabled) {
+  background-color: var(--complex-card, #203843) !important;
+  border-color: var(--complex-accent, #ffc800) var(--complex-accent, #ffc800) var(--complex-accent-shadow, #e5a500) var(--complex-accent, #ffc800) !important;
+}
+
+button.duo-complex-date-step-btn:active:not(:disabled) {
+  transform: translateY(2px) !important;
+  border-bottom-width: 2px !important;
+}
+
+button.duo-complex-date-trigger {
+  background-color: var(--complex-secondary, #1b2e35) !important;
+  border-style: solid !important;
+  border-width: 2px 2px 4px 2px !important;
+  border-color: var(--complex-border, #2b4550) var(--complex-border, #2b4550) var(--complex-accent, #ffc800) var(--complex-border, #2b4550) !important;
+  color: var(--complex-text, #ffffff) !important;
+  border-radius: 0.95rem !important;
+  padding: 0.42rem 0.85rem !important;
+  font-weight: 900 !important;
+  transition: all 0.12s cubic-bezier(0.4, 0, 0.2, 1) !important;
+}
+
+button.duo-complex-date-trigger:hover:not(:disabled),
+button.duo-complex-date-trigger.is-open {
+  background-color: var(--complex-card, #203843) !important;
+  border-color: var(--complex-accent, #ffc800) var(--complex-accent, #ffc800) var(--complex-accent-shadow, #e5a500) var(--complex-accent, #ffc800) !important;
+  box-shadow: 0 4px 14px rgba(var(--complex-accent-rgb, 255, 200, 0), 0.22) !important;
+}
+
+button.duo-complex-date-trigger:active:not(:disabled) {
+  transform: translateY(2px) !important;
+  border-bottom-width: 2px !important;
+}
+
+button.duo-complex-today-btn {
+  background-color: var(--complex-secondary, #1b2e35) !important;
+  border-style: solid !important;
+  border-width: 2px 2px 4px 2px !important;
+  border-color: var(--complex-border, #2b4550) var(--complex-border, #2b4550) var(--complex-secondary-shadow, var(--complex-card-shadow, #122026)) var(--complex-border, #2b4550) !important;
+  color: var(--complex-subtext, #ffd233) !important;
+  border-radius: 0.95rem !important;
+  padding: 0.42rem 0.95rem !important;
+  font-weight: 900 !important;
+  transition: all 0.12s cubic-bezier(0.4, 0, 0.2, 1) !important;
+}
+
+button.duo-complex-today-btn:hover:not(:disabled) {
+  border-color: var(--complex-accent, #ffc800) var(--complex-accent, #ffc800) var(--complex-accent-shadow, #e5a500) var(--complex-accent, #ffc800) !important;
+  color: var(--complex-accent, #ffc800) !important;
+}
+
+button.duo-complex-today-btn.is-active {
+  background-color: var(--complex-accent, #ffc800) !important;
+  border-color: var(--complex-accent, #ffc800) var(--complex-accent, #ffc800) var(--complex-accent-shadow, #e5a500) var(--complex-accent, #ffc800) !important;
+  color: var(--complex-accent-text, var(--complex-primary, #131f24)) !important;
+  box-shadow: 0 4px 12px rgba(var(--complex-accent-rgb, 255, 200, 0), 0.3) !important;
+}
+
+button.duo-complex-today-btn.is-active svg {
+  color: var(--complex-accent-text, var(--complex-primary, #131f24)) !important;
+  stroke: var(--complex-accent-text, var(--complex-primary, #131f24)) !important;
+}
+
+button.duo-complex-today-btn:active:not(:disabled) {
+  transform: translateY(2px) !important;
+  border-bottom-width: 2px !important;
+}
+
+/* Custom Calendar Popover ("بتاعة التاريخ من الداخل وتحديد التاريخ") */
+.duo-complex-datepicker-popover {
+  background-color: var(--complex-primary, #131f24) !important;
+  border-style: solid !important;
+  border-width: 2px 2px 5px 2px !important;
+  border-color: var(--complex-accent, #ffc800) var(--complex-accent, #ffc800) var(--complex-accent-shadow, #e5a500) var(--complex-accent, #ffc800) !important;
+  border-radius: 1.5rem !important;
+  padding: 1rem !important;
+  box-shadow: 0 22px 48px rgba(0, 0, 0, 0.58), 0 0 0 3px rgba(var(--complex-accent-rgb, 255, 200, 0), 0.14) !important;
+}
+
+.duo-complex-datepicker-selected-banner {
+  background-color: rgba(var(--complex-accent-rgb, 255, 200, 0), 0.14) !important;
+  border-style: solid !important;
+  border-width: 2px 2px 3px 2px !important;
+  border-color: var(--complex-accent, #ffc800) var(--complex-accent, #ffc800) var(--complex-accent-shadow, #e5a500) var(--complex-accent, #ffc800) !important;
+  border-radius: 1rem !important;
+  padding: 0.55rem 0.75rem !important;
+}
+
+.duo-complex-datepicker-monthbar {
+  background-color: var(--complex-card, #203843) !important;
+  border-style: solid !important;
+  border-width: 2px 2px 4px 2px !important;
+  border-color: var(--complex-border, #2b4550) var(--complex-border, #2b4550) var(--complex-card-shadow, #16262e) var(--complex-border, #2b4550) !important;
+  border-radius: 1rem !important;
+  padding: 0.4rem 0.5rem !important;
+}
+
+.duo-complex-weekday-cell {
+  background-color: var(--complex-secondary, #1b2e35) !important;
+  border: 1.5px solid var(--complex-border, #2b4550) !important;
+  color: var(--complex-accent, #ffc800) !important;
+  border-radius: 0.65rem !important;
+  padding: 0.25rem 0 !important;
+  font-size: 0.68rem !important;
+  font-weight: 900 !important;
+  text-align: center !important;
+}
+
+button.duo-complex-day-btn {
+  background-color: var(--complex-card, #203843) !important;
+  border-style: solid !important;
+  border-width: 2px 2px 3px 2px !important;
+  border-color: var(--complex-border, #2b4550) var(--complex-border, #2b4550) var(--complex-card-shadow, #16262e) var(--complex-border, #2b4550) !important;
+  color: var(--complex-text, #ffffff) !important;
+  border-radius: 0.75rem !important;
+  height: 2.3rem !important;
+  font-size: 0.78rem !important;
+  font-weight: 900 !important;
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: center !important;
+  justify-content: center !important;
+  position: relative !important;
+  transition: all 0.1s cubic-bezier(0.4, 0, 0.2, 1) !important;
+}
+
+button.duo-complex-day-btn.is-outside {
+  background-color: var(--complex-secondary, #1b2e35) !important;
+  opacity: 0.42 !important;
+}
+
+button.duo-complex-day-btn:hover:not(:disabled) {
+  opacity: 1 !important;
+  border-color: var(--complex-accent, #ffc800) var(--complex-accent, #ffc800) var(--complex-accent-shadow, #e5a500) var(--complex-accent, #ffc800) !important;
+  color: var(--complex-accent, #ffc800) !important;
+}
+
+button.duo-complex-day-btn.is-today:not(.is-selected) {
+  background-color: rgba(var(--complex-accent-rgb, 255, 200, 0), 0.16) !important;
+  border-color: var(--complex-accent, #ffc800) var(--complex-accent, #ffc800) var(--complex-accent-shadow, #e5a500) var(--complex-accent, #ffc800) !important;
+  color: var(--complex-accent, #ffc800) !important;
+}
+
+button.duo-complex-day-btn.is-selected {
+  background-color: var(--complex-accent, #ffc800) !important;
+  border-width: 2px 2px 4px 2px !important;
+  border-color: var(--complex-accent, #ffc800) var(--complex-accent, #ffc800) var(--complex-accent-shadow, #e5a500) var(--complex-accent, #ffc800) !important;
+  color: var(--complex-accent-text, var(--complex-primary, #131f24)) !important;
+  opacity: 1 !important;
+  box-shadow: 0 4px 12px rgba(var(--complex-accent-rgb, 255, 200, 0), 0.38) !important;
+}
+
+button.duo-complex-day-btn:active:not(:disabled) {
+  transform: translateY(2px) !important;
+  border-bottom-width: 2px !important;
+}
+
+/* Shift Cards & Shift Header Bars inside VIEW 2 */
+.duo-complex-shift-card {
+  background-color: var(--complex-primary, #131f24) !important;
+  border-style: solid !important;
+  border-width: 2px 2px 5px 2px !important;
+  border-color: var(--complex-border, #2b4550) var(--complex-border, #2b4550) var(--complex-card-shadow, #0d161a) var(--complex-border, #2b4550) !important;
+  border-radius: 1.75rem !important;
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.25) !important;
+}
+
+.duo-complex-shift-header {
+  background-color: var(--complex-secondary, #1b2e35) !important;
+  border-style: solid !important;
+  border-width: 2px 2px 4px 2px !important;
+  border-color: var(--complex-border, #2b4550) var(--complex-border, #2b4550) var(--complex-secondary-shadow, var(--complex-card-shadow, #122026)) var(--complex-border, #2b4550) !important;
+  border-radius: 1.35rem !important;
+  padding: 0.9rem 1.1rem !important;
+}
+
+.duo-complex-shift-badge {
+  background-color: var(--complex-card, #203843) !important;
+  border-style: solid !important;
+  border-width: 2px 2px 3px 2px !important;
+  border-color: var(--complex-accent, #ffc800) var(--complex-accent, #ffc800) var(--complex-accent-shadow, #e5a500) var(--complex-accent, #ffc800) !important;
+  color: var(--complex-accent, #ffc800) !important;
+  border-radius: 0.8rem !important;
+  padding: 0.2rem 0.65rem !important;
+  font-weight: 900 !important;
+}
+
+.duo-complex-shift-badge svg {
+  color: var(--complex-accent, #ffc800) !important;
+  stroke: var(--complex-accent, #ffc800) !important;
+}
+
+.duo-complex-shift-badge--remote {
+  border-color: var(--complex-border, #2b4550) var(--complex-border, #2b4550) var(--complex-accent, #ffc800) var(--complex-border, #2b4550) !important;
+  color: var(--complex-subtext, #ffd233) !important;
+}
+
+.duo-complex-shift-schedule-chip {
+  background-color: var(--complex-primary, #131f24) !important;
+  border-style: solid !important;
+  border-width: 1.5px 1.5px 3px 1.5px !important;
+  border-color: var(--complex-border, #2b4550) var(--complex-border, #2b4550) var(--complex-card-shadow, #0d161a) var(--complex-border, #2b4550) !important;
+  color: var(--complex-subtext, #ffd233) !important;
+  border-radius: 0.7rem !important;
+  padding: 0.18rem 0.55rem !important;
+  font-weight: 800 !important;
+}
+
+button.duo-complex-assign-btn {
+  background-color: var(--complex-accent, #ffc800) !important;
+  border-style: solid !important;
+  border-width: 2px 2px 4px 2px !important;
+  border-color: var(--complex-accent, #ffc800) var(--complex-accent, #ffc800) var(--complex-accent-shadow, #e5a500) var(--complex-accent, #ffc800) !important;
+  color: var(--complex-accent-text, var(--complex-primary, #131f24)) !important;
+  border-radius: 1rem !important;
+  padding: 0.5rem 0.95rem !important;
+  font-weight: 900 !important;
+  box-shadow: 0 4px 14px rgba(var(--complex-accent-rgb, 255, 200, 0), 0.26) !important;
+  transition: all 0.12s cubic-bezier(0.4, 0, 0.2, 1) !important;
+}
+
+button.duo-complex-assign-btn svg {
+  color: var(--complex-accent-text, var(--complex-primary, #131f24)) !important;
+  stroke: var(--complex-accent-text, var(--complex-primary, #131f24)) !important;
+}
+
+button.duo-complex-assign-btn:hover:not(:disabled) {
+  filter: brightness(1.07) !important;
+  box-shadow: 0 6px 18px rgba(var(--complex-accent-rgb, 255, 200, 0), 0.36) !important;
+}
+
+button.duo-complex-assign-btn:active:not(:disabled) {
+  transform: translateY(2px) !important;
+  border-bottom-width: 2px !important;
+}
+
+.duo-complex-empty-box {
+  background-color: var(--complex-secondary, #1b2e35) !important;
+  border-style: dashed !important;
+  border-width: 2px !important;
+  border-color: var(--complex-accent, #ffc800) !important;
+  color: var(--complex-subtext, #ffd233) !important;
+  border-radius: 1.35rem !important;
+}
+
+/* VIEW 4: Shifts Management Duolingo 3D Complex Theme Cards & Controls */
+.duo-complex-mgmt-shift-card {
+  background-color: var(--complex-primary, #131f24) !important;
+  border-style: solid !important;
+  border-width: 2px 2px 6px 2px !important;
+  border-color: var(--complex-border, #2b4550) var(--complex-border, #2b4550) var(--complex-card-shadow, #0d161a) var(--complex-border, #2b4550) !important;
+  border-radius: 1.75rem !important;
+  box-shadow: 0 12px 26px rgba(0, 0, 0, 0.28) !important;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease, transform 0.16s ease !important;
+}
+
+.duo-complex-mgmt-shift-card:hover {
+  border-color: var(--complex-accent, #ffc800) var(--complex-accent, #ffc800) var(--complex-accent-shadow, #e5a500) var(--complex-accent, #ffc800) !important;
+  box-shadow: 0 14px 30px rgba(0, 0, 0, 0.34), 0 0 0 2px rgba(var(--complex-accent-rgb, 255, 200, 0), 0.12) !important;
+}
+
+.duo-complex-shift-count-badge {
+  background-color: rgba(var(--complex-accent-rgb, 255, 200, 0), 0.16) !important;
+  border-style: solid !important;
+  border-width: 2px 2px 3px 2px !important;
+  border-color: var(--complex-accent, #ffc800) var(--complex-accent, #ffc800) var(--complex-accent-shadow, #e5a500) var(--complex-accent, #ffc800) !important;
+  color: var(--complex-accent, #ffc800) !important;
+  border-radius: 0.85rem !important;
+  padding: 0.25rem 0.7rem !important;
+  font-weight: 900 !important;
+  white-space: nowrap !important;
+}
+
+.duo-complex-shift-location-box {
+  background-color: var(--complex-secondary, #1b2e35) !important;
+  border-style: solid !important;
+  border-width: 2px 2px 4px 2px !important;
+  border-color: var(--complex-border, #2b4550) var(--complex-border, #2b4550) var(--complex-accent-shadow, var(--complex-card-shadow, #122026)) var(--complex-border, #2b4550) !important;
+  color: var(--complex-subtext, #ffd233) !important;
+  border-radius: 1.15rem !important;
+  padding: 0.75rem 0.9rem !important;
+}
+
+.duo-complex-shift-location-box svg {
+  color: var(--complex-accent, #ffc800) !important;
+  stroke: var(--complex-accent, #ffc800) !important;
+}
+
+.duo-complex-shift-location-box--remote {
+  background-color: var(--complex-secondary, #1b2e35) !important;
+  background-image: linear-gradient(
+    135deg,
+    rgba(var(--complex-accent-rgb, 255, 200, 0), 0.14),
+    rgba(var(--complex-accent-rgb, 255, 200, 0), 0.04)
+  ) !important;
+  border-color: var(--complex-accent, #ffc800) var(--complex-accent, #ffc800) var(--complex-accent-shadow, #e5a500) var(--complex-accent, #ffc800) !important;
+  color: var(--complex-subtext, #ffd233) !important;
+}
+
+.duo-complex-shift-location-box--remote svg {
+  color: var(--complex-accent, #ffc800) !important;
+  stroke: var(--complex-accent, #ffc800) !important;
+}
+
+.duo-complex-shift-time-box {
+  background-color: var(--complex-secondary, #1b2e35) !important;
+  border-style: solid !important;
+  border-width: 2px 2px 4px 2px !important;
+  border-color: var(--complex-border, #2b4550) var(--complex-border, #2b4550) var(--complex-card-shadow, #0d161a) var(--complex-border, #2b4550) !important;
+  border-radius: 1.1rem !important;
+  padding: 0.65rem 0.75rem !important;
+}
+
+.duo-complex-shift-time-label {
+  color: var(--complex-subtext, #ffd233) !important;
+  font-weight: 800 !important;
+}
+
+.duo-complex-shift-time-value {
+  color: var(--complex-text, #ffffff) !important;
+  font-weight: 900 !important;
+}
+
+.duo-complex-shift-teachers-panel {
+  background-color: rgba(var(--complex-card-rgb, 32, 56, 67), 0.55) !important;
+  border-style: solid !important;
+  border-width: 2px 2px 4px 2px !important;
+  border-color: var(--complex-border, #2b4550) var(--complex-border, #2b4550) var(--complex-card-shadow, #0d161a) var(--complex-border, #2b4550) !important;
+  border-radius: 1.15rem !important;
+  padding: 0.75rem 0.85rem !important;
+}
+
+button.duo-complex-mini-edit-btn {
+  background-color: var(--complex-card, #203843) !important;
+  border-style: solid !important;
+  border-width: 2px 2px 3px 2px !important;
+  border-color: var(--complex-border, #2b4550) var(--complex-border, #2b4550) var(--complex-accent-shadow, #e5a500) var(--complex-border, #2b4550) !important;
+  color: var(--complex-accent, #ffc800) !important;
+  border-radius: 0.75rem !important;
+  padding: 0.25rem 0.65rem !important;
+  font-weight: 900 !important;
+  transition: all 0.12s cubic-bezier(0.4, 0, 0.2, 1) !important;
+}
+
+button.duo-complex-mini-edit-btn svg {
+  color: var(--complex-accent, #ffc800) !important;
+  stroke: var(--complex-accent, #ffc800) !important;
+}
+
+button.duo-complex-mini-edit-btn:hover:not(:disabled) {
+  background-color: var(--complex-accent, #ffc800) !important;
+  border-color: var(--complex-accent, #ffc800) var(--complex-accent, #ffc800) var(--complex-accent-shadow, #e5a500) var(--complex-accent, #ffc800) !important;
+  color: var(--complex-accent-text, var(--complex-primary, #131f24)) !important;
+}
+
+button.duo-complex-mini-edit-btn:hover:not(:disabled) svg {
+  color: var(--complex-accent-text, var(--complex-primary, #131f24)) !important;
+  stroke: var(--complex-accent-text, var(--complex-primary, #131f24)) !important;
+}
+
+button.duo-complex-mini-edit-btn:active:not(:disabled) {
+  transform: translateY(2px) !important;
+  border-bottom-width: 2px !important;
+}
+
+.duo-complex-teacher-chip {
+  background-color: var(--complex-card, #203843) !important;
+  border-style: solid !important;
+  border-width: 2px 2px 3px 2px !important;
+  border-color: var(--complex-border, #2b4550) var(--complex-border, #2b4550) var(--complex-card-shadow, #0d161a) var(--complex-border, #2b4550) !important;
+  color: var(--complex-text, #ffffff) !important;
+  border-radius: 0.75rem !important;
+  padding: 0.22rem 0.65rem !important;
+  font-weight: 800 !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 0.35rem !important;
+}
+
+.duo-complex-empty-assign-trigger {
+  background-color: rgba(var(--complex-accent-rgb, 255, 200, 0), 0.1) !important;
+  border-style: dashed !important;
+  border-width: 2px !important;
+  border-color: var(--complex-accent, #ffc800) !important;
+  color: var(--complex-accent, #ffc800) !important;
+  border-radius: 0.95rem !important;
+  padding: 0.65rem 0.85rem !important;
+  transition: all 0.14s ease !important;
+}
+
+.duo-complex-empty-assign-trigger:hover {
+  background-color: rgba(var(--complex-accent-rgb, 255, 200, 0), 0.2) !important;
+}
+
+button.duo-complex-secondary-btn {
+  background-color: var(--complex-card, #203843) !important;
+  border-style: solid !important;
+  border-width: 2px 2px 4px 2px !important;
+  border-color: var(--complex-border, #2b4550) var(--complex-border, #2b4550) var(--complex-card-shadow, #0d161a) var(--complex-border, #2b4550) !important;
+  color: var(--complex-text, #ffffff) !important;
+  border-radius: 1rem !important;
+  padding: 0.5rem 0.9rem !important;
+  font-weight: 900 !important;
+  transition: all 0.12s cubic-bezier(0.4, 0, 0.2, 1) !important;
+}
+
+button.duo-complex-secondary-btn svg {
+  color: var(--complex-accent, #ffc800) !important;
+  stroke: var(--complex-accent, #ffc800) !important;
+}
+
+button.duo-complex-secondary-btn:hover:not(:disabled) {
+  background-color: var(--complex-secondary, #1b2e35) !important;
+  border-color: var(--complex-accent, #ffc800) var(--complex-accent, #ffc800) var(--complex-accent-shadow, #e5a500) var(--complex-accent, #ffc800) !important;
+  color: var(--complex-accent, #ffc800) !important;
+}
+
+button.duo-complex-secondary-btn:active:not(:disabled) {
+  transform: translateY(2px) !important;
+  border-bottom-width: 2px !important;
+}
+
+button.duo-complex-danger-icon-btn {
+  background-color: var(--complex-card, #203843) !important;
+  border-style: solid !important;
+  border-width: 2px 2px 4px 2px !important;
+  border-color: var(--complex-border, #2b4550) var(--complex-border, #2b4550) #ea2b2b var(--complex-border, #2b4550) !important;
+  color: #fca5a5 !important;
+  border-radius: 0.95rem !important;
+  padding: 0.5rem 0.65rem !important;
+  transition: all 0.12s cubic-bezier(0.4, 0, 0.2, 1) !important;
+}
+
+button.duo-complex-danger-icon-btn:hover:not(:disabled) {
+  background-color: #ff4b4b !important;
+  border-color: #ff4b4b #ff4b4b #ea2b2b #ff4b4b !important;
+  color: #ffffff !important;
+}
+
+button.duo-complex-danger-icon-btn:active:not(:disabled) {
+  transform: translateY(2px) !important;
+  border-bottom-width: 2px !important;
+}
+
+/* Duolingo 3D Complex-Themed Teacher Attendance Table */
+.duo-complex-att-table-wrap {
+  background-color: var(--complex-secondary, #1b2e35) !important;
+  border-style: solid !important;
+  border-width: 2px 2px 4px 2px !important;
+  border-color: var(--complex-border, #2b4550) var(--complex-border, #2b4550) var(--complex-secondary-shadow, var(--complex-card-shadow, #122026)) var(--complex-border, #2b4550) !important;
+  border-radius: 1.35rem !important;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.22) !important;
+}
+
+table.duo-complex-att-table {
+  border-collapse: separate !important;
+  border-spacing: 0 !important;
+}
+
+table.duo-complex-att-table thead tr {
+  background-color: var(--complex-card, #203843) !important;
+}
+
+table.duo-complex-att-table thead th {
+  background-color: var(--complex-card, #203843) !important;
+  color: var(--complex-accent, #ffc800) !important;
+  border-bottom: 3px solid var(--complex-accent-shadow, var(--complex-border, #2b4550)) !important;
+  border-left: 1px solid rgba(var(--complex-border-rgb, 43, 69, 80), 0.55) !important;
+  font-weight: 900 !important;
+  white-space: nowrap !important;
+}
+
+table.duo-complex-att-table thead th:first-child {
+  border-top-right-radius: 1.2rem !important;
+}
+
+table.duo-complex-att-table thead th:last-child {
+  border-top-left-radius: 1.2rem !important;
+  border-left: none !important;
+}
+
+table.duo-complex-att-table tbody tr {
+  background-color: var(--complex-secondary, #1b2e35) !important;
+  transition: background-color 0.15s ease !important;
+}
+
+table.duo-complex-att-table tbody tr:nth-child(even) {
+  background-color: rgba(var(--complex-card-rgb, 32, 56, 67), 0.6) !important;
+}
+
+table.duo-complex-att-table tbody tr:hover {
+  background-color: var(--complex-card, #203843) !important;
+}
+
+table.duo-complex-att-table tbody td {
+  color: var(--complex-text, #ffffff) !important;
+  border-bottom: 2px solid rgba(var(--complex-border-rgb, 43, 69, 80), 0.75) !important;
+  border-left: 1px solid rgba(var(--complex-border-rgb, 43, 69, 80), 0.35) !important;
+  vertical-align: middle !important;
+}
+
+table.duo-complex-att-table tbody td:last-child {
+  border-left: none !important;
+}
+
+table.duo-complex-att-table tbody tr:last-child td {
+  border-bottom: none !important;
+}
+
+table.duo-complex-att-table tbody tr:last-child td:first-child {
+  border-bottom-right-radius: 1.2rem !important;
+}
+
+table.duo-complex-att-table tbody tr:last-child td:last-child {
+  border-bottom-left-radius: 1.2rem !important;
+}
+
+.duo-att-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25rem;
+  border-radius: 0.75rem;
+  border-style: solid;
+  border-width: 2px 2px 3px 2px;
+  padding: 0.25rem 0.65rem;
+  font-weight: 800;
+  line-height: 1.3;
+}
+
+.duo-att-chip-empty {
+  background-color: var(--complex-primary, #131f24);
+  border-color: var(--complex-border, #2b4550) var(--complex-border, #2b4550) var(--complex-card-shadow, #0d161a) var(--complex-border, #2b4550);
+  color: rgba(var(--complex-subtext-rgb, 255, 210, 51), 0.85);
+}
+
+.duo-att-chip-accent {
+  background-color: rgba(var(--complex-accent-rgb, 255, 200, 0), 0.16);
+  border-color: var(--complex-accent, #ffc800) var(--complex-accent, #ffc800) var(--complex-accent-shadow, #e5a500) var(--complex-accent, #ffc800);
+  color: var(--complex-accent, #ffc800);
+}
+
+.duo-att-chip-checkout {
+  background-color: var(--complex-card, #203843);
+  border-color: var(--complex-border, #2b4550) var(--complex-border, #2b4550) var(--complex-accent, #ffc800) var(--complex-border, #2b4550);
+  color: var(--complex-text, #ffffff);
+}
+
+.duo-att-chip-note {
+  background-color: var(--complex-card, #203843);
+  border-color: var(--complex-border, #2b4550) var(--complex-border, #2b4550) var(--complex-card-shadow, var(--complex-primary, #131f24)) var(--complex-border, #2b4550);
+  color: var(--complex-subtext, #ffd233);
+}
+
+.duo-att-actions-dock {
+  background-color: var(--complex-primary, #131f24);
+  border-style: solid;
+  border-width: 2px 2px 4px 2px;
+  border-color: var(--complex-border, #2b4550) var(--complex-border, #2b4550) var(--complex-card-shadow, #0d161a) var(--complex-border, #2b4550);
+  border-radius: 1rem;
+  padding: 0.375rem;
+}
+
+button.duo-att-action-btn {
+  border-style: solid !important;
+  border-width: 2px 2px 4px 2px !important;
+  border-radius: 0.75rem !important;
+  padding: 0.35rem 0.7rem !important;
+  font-size: 0.72rem !important;
+  font-weight: 900 !important;
+  line-height: 1.2 !important;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.18) !important;
+  transition: all 0.12s cubic-bezier(0.4, 0, 0.2, 1) !important;
+}
+
+button.duo-att-action-btn:active:not(:disabled) {
+  transform: translateY(2px) !important;
+  border-bottom-width: 2px !important;
+}
+
+button.duo-att-action-btn--checkin {
+  background-color: var(--complex-accent, #ffc800) !important;
+  border-color: var(--complex-accent, #ffc800) var(--complex-accent, #ffc800) var(--complex-accent-shadow, #e5a500) var(--complex-accent, #ffc800) !important;
+  color: var(--complex-accent-text, var(--complex-primary, #131f24)) !important;
+}
+
+button.duo-att-action-btn--checkin:hover:not(:disabled) {
+  filter: brightness(1.08) !important;
+}
+
+button.duo-att-action-btn--late {
+  background-color: var(--complex-card, #203843) !important;
+  border-color: var(--complex-border, #2b4550) var(--complex-border, #2b4550) #ff9600 var(--complex-border, #2b4550) !important;
+  color: var(--complex-text, #ffffff) !important;
+}
+
+button.duo-att-action-btn--late:hover:not(:disabled),
+button.duo-att-action-btn--late.is-selected {
+  background-color: #ff9600 !important;
+  border-color: #ff9600 #ff9600 #e68300 #ff9600 !important;
+  color: #ffffff !important;
+}
+
+button.duo-att-action-btn--checkout {
+  background-color: var(--complex-card, #203843) !important;
+  border-color: var(--complex-border, #2b4550) var(--complex-border, #2b4550) var(--complex-accent, #ffc800) var(--complex-border, #2b4550) !important;
+  color: var(--complex-subtext, #ffd233) !important;
+}
+
+button.duo-att-action-btn--checkout:hover:not(:disabled),
+button.duo-att-action-btn--checkout.is-selected {
+  background-color: var(--complex-secondary, #1b2e35) !important;
+  border-color: var(--complex-accent, #ffc800) var(--complex-accent, #ffc800) var(--complex-accent-shadow, #e5a500) var(--complex-accent, #ffc800) !important;
+  color: var(--complex-accent, #ffc800) !important;
+}
+
+button.duo-att-action-btn--excuse {
+  background-color: var(--complex-secondary, #1b2e35) !important;
+  border-color: var(--complex-accent, #ffc800) var(--complex-accent, #ffc800) var(--complex-accent-shadow, #e5a500) var(--complex-accent, #ffc800) !important;
+  color: var(--complex-accent, #ffc800) !important;
+}
+
+button.duo-att-action-btn--excuse:hover:not(:disabled),
+button.duo-att-action-btn--excuse.is-selected {
+  background-color: var(--complex-accent, #ffc800) !important;
+  border-color: var(--complex-accent, #ffc800) var(--complex-accent, #ffc800) var(--complex-accent-shadow, #e5a500) var(--complex-accent, #ffc800) !important;
+  color: var(--complex-accent-text, var(--complex-primary, #131f24)) !important;
+}
+
+button.duo-att-action-btn--absent {
+  background-color: var(--complex-card, #203843) !important;
+  border-color: var(--complex-border, #2b4550) var(--complex-border, #2b4550) #ff4b4b var(--complex-border, #2b4550) !important;
+  color: #fecaca !important;
+}
+
+button.duo-att-action-btn--absent:hover:not(:disabled),
+button.duo-att-action-btn--absent.is-selected {
+  background-color: #ff4b4b !important;
+  border-color: #ff4b4b #ff4b4b #ea2b2b #ff4b4b !important;
+  color: #ffffff !important;
+}
+
+button.duo-att-action-btn--reset {
+  background-color: var(--complex-card, #203843) !important;
+  border-color: var(--complex-border, #2b4550) var(--complex-border, #2b4550) var(--complex-card-shadow, #0d161a) var(--complex-border, #2b4550) !important;
+  color: #fca5a5 !important;
+  padding: 0.35rem 0.5rem !important;
+}
+
+button.duo-att-action-btn--reset:hover:not(:disabled) {
+  background-color: #ff4b4b !important;
+  border-color: #ff4b4b #ff4b4b #ea2b2b #ff4b4b !important;
+  color: #ffffff !important;
+}
+
+/* 10. Horizontal Slider Utilities */
+.slider-horizontal {
+  display: flex;
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-x pan-y;
+  scroll-behavior: smooth;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.slider-horizontal::-webkit-scrollbar {
+  display: none;
+}
+
+/* 11. Shadows, Glows & Dot Patterns */
+.artistic-pattern {
+  background-color: var(--complex-bg, #131f24);
+  background-image: radial-gradient(circle at 2px 2px, rgba(255, 200, 0, 0.08) 1.5px, transparent 0);
+  background-size: 36px 36px;
+}
+
+.gold-glow {
+  box-shadow: 0 0 30px -5px rgba(255, 200, 0, 0.35);
+}
+
+.gold-glow-lg {
+  box-shadow: 0 20px 50px rgba(255, 200, 0, 0.3);
+}
+
+.islamic-glow {
+  box-shadow: 0 0 40px -10px rgba(255, 200, 0, 0.4);
+}
+
+/* 12. Duolingo Scrollbar */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--complex-primary, #131f24);
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 200, 0, 0.35);
+  border-radius: 9999px;
+  border: 1px solid rgba(255, 200, 0, 0.5);
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--complex-accent, #ffc800);
+}
+
+::selection {
+  background-color: var(--complex-accent, #ffc800) !important;
+  color: #131f24 !important;
+}
+
+/* 13. Duolingo Shimmer & Animations */
+@keyframes shimmerWave {
+  0% {
+    transform: translateX(140%);
+  }
+  100% {
+    transform: translateX(-140%);
+  }
+}
+
+.shimmer-box {
+  position: relative;
+  overflow: hidden !important;
+  background-color: rgba(32, 56, 67, 0.6);
+  border-radius: 1rem;
+}
+
+.shimmer-box::after {
+  position: absolute;
+  inset: 0;
+  transform: translateX(140%);
+  background-image: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0) 0%,
+    rgba(255, 200, 0, 0.08) 25%,
+    rgba(255, 255, 255, 0.28) 50%,
+    rgba(255, 200, 0, 0.08) 75%,
+    rgba(255, 255, 255, 0) 100%
+  );
+  animation: shimmerWave 1.8s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  pointer-events: none;
+  content: '';
+}
+
+@keyframes pulseGlow {
+  0%, 100% {
+    opacity: 0.85;
+    filter: drop-shadow(0 0 8px rgba(255, 200, 0, 0.6));
+  }
+  50% {
+    opacity: 1;
+    filter: drop-shadow(0 0 16px rgba(255, 200, 0, 0.95));
+  }
+}
+
+.animate-pulse-glow {
+  animation: pulseGlow 2s ease-in-out infinite;
+}
+
+@keyframes complexThemeSinglePulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(var(--complex-accent-rgb, 255, 200, 0), 0);
+    outline: 2px solid transparent;
+    transform: scale(1);
+  }
+  50% {
+    box-shadow: 0 0 0 8px rgba(var(--complex-accent-rgb, 255, 200, 0), 0.95),
+                0 0 35px rgba(var(--complex-primary-rgb, 19, 31, 36), 0.95);
+    outline: 3px solid var(--complex-accent, #ffc800);
+    background-color: rgba(var(--complex-accent-rgb, 255, 200, 0), 0.22) !important;
+    transform: scale(1.025);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(var(--complex-accent-rgb, 255, 200, 0), 0);
+    outline: 2px solid transparent;
+    transform: scale(1);
+  }
+}
+
+.complex-theme-pulse-3 {
+  animation: complexThemeSinglePulse 0.8s ease-in-out 3;
+  position: relative;
+  z-index: 30;
+  border-color: var(--complex-accent, #ffc800) !important;
+  transition: all 0.3s ease;
+}
+
+/* ========================================================================= */
+/* Mushaf & Global Smooth Touch Scrolling & Custom Scrollbars               */
+/* ========================================================================= */
+.mushaf-scroll-container {
+  touch-action: pan-y !important;
+  -webkit-overflow-scrolling: touch !important;
+  overscroll-behavior-y: contain !important;
+  scroll-behavior: smooth !important;
+}
+
+.custom-scrollbar,
+.mushaf-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 200, 0, 0.45) rgba(19, 31, 36, 0.35);
+}
+
+.custom-scrollbar::-webkit-scrollbar,
+.mushaf-scrollbar::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+.custom-scrollbar::-webkit-scrollbar-track,
+.mushaf-scrollbar::-webkit-scrollbar-track {
+  background: rgba(19, 31, 36, 0.35);
+  border-radius: 9999px;
+}
+
+.custom-scrollbar::-webkit-scrollbar-thumb,
+.mushaf-scrollbar::-webkit-scrollbar-thumb {
+  background: rgba(255, 200, 0, 0.45);
+  border-radius: 9999px;
+  border: 1px solid rgba(255, 200, 0, 0.2);
+}
+
+.custom-scrollbar::-webkit-scrollbar-thumb:hover,
+.mushaf-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 200, 0, 0.85);
+}
+
+/* ========================================================================= */
+/* Disable Mobile Context Menu Callout on Mushaf Canvas & Verses             */
+/* ========================================================================= */
+.mushaf-reading-area,
+.mushaf-leaf,
+.mushaf-scroll-container,
+.mushaf-ayah-item {
+  -webkit-touch-callout: none !important;
+  -webkit-user-select: none !important;
+  user-select: none !important;
+}
+
+/* Active Recitation Ayah Glow & Pulse */
+@keyframes ayahRecitationPulse {
+  0%, 100% {
+    box-shadow: 0 0 0 2px var(--complex-accent, #ffc800), 0 0 16px rgba(255, 200, 0, 0.45);
+  }
+  50% {
+    box-shadow: 0 0 0 3px var(--complex-accent, #ffc800), 0 0 26px rgba(255, 200, 0, 0.75);
+  }
+}
+
+.ayah-recitation-active {
+  animation: ayahRecitationPulse 1.8s ease-in-out infinite;
+  border-radius: 0.45rem;
+  z-index: 15;
+  position: relative;
+}
+
+/* ========================================================================= */
+/* Duolingo 3D Complex-Themed Modals, 3D Search Dock & Teacher Assign Cards  */
+/* ========================================================================= */
+.duo-complex-modal-shell {
+  background-color: var(--complex-card, #203843) !important;
+  border-style: solid !important;
+  border-width: 3px 3px 8px 3px !important;
+  border-color: var(--complex-accent, #ffc800) var(--complex-accent, #ffc800) var(--complex-accent-shadow, #e5a500) var(--complex-accent, #ffc800) !important;
+  border-radius: 2rem !important;
+  box-shadow:
+    0 24px 56px rgba(0, 0, 0, 0.62),
+    0 0 0 4px rgba(var(--complex-primary-rgb, 19, 31, 36), 0.92),
+    inset 0 2px 0 rgba(255, 255, 255, 0.08) !important;
+}
+
+.duo-complex-modal-header {
+  background-color: var(--complex-secondary, #1b2e35) !important;
+  border-style: solid !important;
+  border-width: 2px 2px 4px 2px !important;
+  border-color: var(--complex-border, #2b4550) var(--complex-border, #2b4550) var(--complex-card-shadow, #0d161a) var(--complex-border, #2b4550) !important;
+  border-radius: 1.35rem !important;
+  padding: 0.95rem 1.05rem !important;
+}
+
+button.duo-complex-modal-close-btn {
+  background-color: var(--complex-primary, #131f24) !important;
+  border-style: solid !important;
+  border-width: 2px 2px 4px 2px !important;
+  border-color: var(--complex-border, #2b4550) var(--complex-border, #2b4550) var(--complex-card-shadow, #0d161a) var(--complex-border, #2b4550) !important;
+  color: var(--complex-subtext, #ffd233) !important;
+  border-radius: 0.95rem !important;
+  width: 2.5rem !important;
+  height: 2.5rem !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  flex-shrink: 0 !important;
+  transition: all 0.12s cubic-bezier(0.4, 0, 0.2, 1) !important;
+}
+
+button.duo-complex-modal-close-btn:hover:not(:disabled) {
+  background-color: #ff4b4b !important;
+  border-color: #ff4b4b #ff4b4b #ea2b2b #ff4b4b !important;
+  color: #ffffff !important;
+}
+
+button.duo-complex-modal-close-btn:active:not(:disabled) {
+  transform: translateY(2px) !important;
+  border-bottom-width: 2px !important;
+}
+
+.duo-complex-search-dock {
+  background-color: var(--complex-primary, #131f24) !important;
+  border-style: solid !important;
+  border-width: 2px 2px 5px 2px !important;
+  border-color: var(--complex-border, #2b4550) var(--complex-border, #2b4550) var(--complex-card-shadow, #0d161a) var(--complex-border, #2b4550) !important;
+  border-radius: 1.25rem !important;
+  padding: 0.42rem 0.55rem !important;
+  display: flex !important;
+  align-items: center !important;
+  gap: 0.65rem !important;
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.28) !important;
+  transition: all 0.15s cubic-bezier(0.4, 0, 0.2, 1) !important;
+}
+
+.duo-complex-search-dock:hover {
+  border-color: rgba(var(--complex-accent-rgb, 255, 200, 0), 0.72) rgba(var(--complex-accent-rgb, 255, 200, 0), 0.72) var(--complex-accent-shadow, #e5a500) rgba(var(--complex-accent-rgb, 255, 200, 0), 0.72) !important;
+}
+
+.duo-complex-search-dock:focus-within {
+  border-color: var(--complex-accent, #ffc800) var(--complex-accent, #ffc800) var(--complex-accent-shadow, #e5a500) var(--complex-accent, #ffc800) !important;
+  box-shadow:
+    0 6px 18px rgba(var(--complex-accent-rgb, 255, 200, 0), 0.24),
+    0 0 0 3px rgba(var(--complex-accent-rgb, 255, 200, 0), 0.14) !important;
+}
+
+.duo-complex-search-icon-badge {
+  background-color: rgba(var(--complex-accent-rgb, 255, 200, 0), 0.16) !important;
+  border-style: solid !important;
+  border-width: 2px 2px 3px 2px !important;
+  border-color: var(--complex-accent, #ffc800) var(--complex-accent, #ffc800) var(--complex-accent-shadow, #e5a500) var(--complex-accent, #ffc800) !important;
+  color: var(--complex-accent, #ffc800) !important;
+  border-radius: 0.85rem !important;
+  width: 2.3rem !important;
+  height: 2.3rem !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  flex-shrink: 0 !important;
+}
+
+.duo-complex-search-icon-badge svg {
+  color: var(--complex-accent, #ffc800) !important;
+  stroke: var(--complex-accent, #ffc800) !important;
+}
+
+input[type="text"].duo-complex-search-field,
+input[type="search"].duo-complex-search-field {
+  background-color: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  border-radius: 0.5rem !important;
+  color: var(--complex-text, #ffffff) !important;
+  font-weight: 800 !important;
+  padding: 0.35rem 0.25rem !important;
+  width: 100% !important;
+  outline: none !important;
+}
+
+input[type="text"].duo-complex-search-field:focus,
+input[type="search"].duo-complex-search-field:focus {
+  background-color: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  outline: none !important;
+}
+
+input[type="text"].duo-complex-search-field::placeholder,
+input[type="search"].duo-complex-search-field::placeholder {
+  color: rgba(var(--complex-subtext-rgb, 255, 210, 51), 0.72) !important;
+  font-weight: 700 !important;
+}
+
+.duo-complex-selection-toolbar {
+  background-color: var(--complex-secondary, #1b2e35) !important;
+  border-style: solid !important;
+  border-width: 2px 2px 4px 2px !important;
+  border-color: var(--complex-border, #2b4550) var(--complex-border, #2b4550) var(--complex-card-shadow, #0d161a) var(--complex-border, #2b4550) !important;
+  border-radius: 1.15rem !important;
+  padding: 0.55rem 0.75rem !important;
+}
+
+button.duo-complex-bulk-select-btn {
+  background-color: var(--complex-card, #203843) !important;
+  border-style: solid !important;
+  border-width: 2px 2px 3px 2px !important;
+  border-color: var(--complex-accent, #ffc800) var(--complex-accent, #ffc800) var(--complex-accent-shadow, #e5a500) var(--complex-accent, #ffc800) !important;
+  color: var(--complex-accent, #ffc800) !important;
+  border-radius: 0.8rem !important;
+  padding: 0.3rem 0.7rem !important;
+  font-weight: 900 !important;
+  transition: all 0.12s cubic-bezier(0.4, 0, 0.2, 1) !important;
+}
+
+button.duo-complex-bulk-select-btn svg {
+  color: var(--complex-accent, #ffc800) !important;
+  stroke: var(--complex-accent, #ffc800) !important;
+}
+
+button.duo-complex-bulk-select-btn:hover:not(:disabled) {
+  background-color: var(--complex-accent, #ffc800) !important;
+  color: var(--complex-accent-text, var(--complex-primary, #131f24)) !important;
+}
+
+button.duo-complex-bulk-select-btn:hover:not(:disabled) svg {
+  color: var(--complex-accent-text, var(--complex-primary, #131f24)) !important;
+  stroke: var(--complex-accent-text, var(--complex-primary, #131f24)) !important;
+}
+
+button.duo-complex-bulk-select-btn:active:not(:disabled) {
+  transform: translateY(2px) !important;
+  border-bottom-width: 1.5px !important;
+}
+
+button.duo-complex-bulk-clear-btn {
+  background-color: var(--complex-primary, #131f24) !important;
+  border-style: solid !important;
+  border-width: 2px 2px 3px 2px !important;
+  border-color: var(--complex-border, #2b4550) var(--complex-border, #2b4550) #ea2b2b var(--complex-border, #2b4550) !important;
+  color: #fca5a5 !important;
+  border-radius: 0.8rem !important;
+  padding: 0.3rem 0.7rem !important;
+  font-weight: 900 !important;
+  transition: all 0.12s cubic-bezier(0.4, 0, 0.2, 1) !important;
+}
+
+button.duo-complex-bulk-clear-btn:hover:not(:disabled) {
+  background-color: #ff4b4b !important;
+  border-color: #ff4b4b #ff4b4b #ea2b2b #ff4b4b !important;
+  color: #ffffff !important;
+}
+
+button.duo-complex-bulk-clear-btn:active:not(:disabled) {
+  transform: translateY(2px) !important;
+  border-bottom-width: 1.5px !important;
+}
+
+.duo-complex-teachers-list-box {
+  background-color: var(--complex-primary, #131f24) !important;
+  border-style: solid !important;
+  border-width: 2px 2px 5px 2px !important;
+  border-color: var(--complex-border, #2b4550) var(--complex-border, #2b4550) var(--complex-card-shadow, #0d161a) var(--complex-border, #2b4550) !important;
+  border-radius: 1.45rem !important;
+  padding: 0.75rem !important;
+  box-shadow: inset 0 2px 8px rgba(0, 0, 0, 0.26) !important;
+}
+
+button.duo-complex-teacher-select-card {
+  width: 100% !important;
+  text-align: right !important;
+  background-color: var(--complex-secondary, #1b2e35) !important;
+  border-style: solid !important;
+  border-width: 2px 2px 5px 2px !important;
+  border-color: var(--complex-border, #2b4550) var(--complex-border, #2b4550) var(--complex-card-shadow, #0d161a) var(--complex-border, #2b4550) !important;
+  border-radius: 1.15rem !important;
+  padding: 0.8rem 0.95rem !important;
+  transition: all 0.12s cubic-bezier(0.4, 0, 0.2, 1) !important;
+}
+
+button.duo-complex-teacher-select-card:hover:not(:disabled) {
+  background-color: var(--complex-card, #203843) !important;
+  border-color: rgba(var(--complex-accent-rgb, 255, 200, 0), 0.75) rgba(var(--complex-accent-rgb, 255, 200, 0), 0.75) var(--complex-accent-shadow, #e5a500) rgba(var(--complex-accent-rgb, 255, 200, 0), 0.75) !important;
+}
+
+button.duo-complex-teacher-select-card.is-selected {
+  background-color: var(--complex-card, #203843) !important;
+  background-image: linear-gradient(
+    135deg,
+    rgba(var(--complex-accent-rgb, 255, 200, 0), 0.16),
+    rgba(var(--complex-accent-rgb, 255, 200, 0), 0.04)
+  ) !important;
+  border-color: var(--complex-accent, #ffc800) var(--complex-accent, #ffc800) var(--complex-accent-shadow, #e5a500) var(--complex-accent, #ffc800) !important;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.22) !important;
+}
+
+button.duo-complex-teacher-select-card:active:not(:disabled) {
+  transform: translateY(2px) !important;
+  border-bottom-width: 2px !important;
+}
+
+.duo-complex-checkbox {
+  width: 1.8rem !important;
+  height: 1.8rem !important;
+  border-radius: 0.65rem !important;
+  background-color: var(--complex-primary, #131f24) !important;
+  border-style: solid !important;
+  border-width: 2px 2px 4px 2px !important;
+  border-color: var(--complex-border, #2b4550) var(--complex-border, #2b4550) var(--complex-card-shadow, #0d161a) var(--complex-border, #2b4550) !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  flex-shrink: 0 !important;
+  transition: all 0.12s cubic-bezier(0.4, 0, 0.2, 1) !important;
+}
+
+.duo-complex-checkbox.is-checked {
+  background-color: var(--complex-accent, #ffc800) !important;
+  border-color: var(--complex-accent, #ffc800) var(--complex-accent, #ffc800) var(--complex-accent-shadow, #e5a500) var(--complex-accent, #ffc800) !important;
+  color: var(--complex-accent-text, var(--complex-primary, #131f24)) !important;
+  box-shadow: 0 3px 10px rgba(var(--complex-accent-rgb, 255, 200, 0), 0.34) !important;
+}
+
+.duo-complex-checkbox.is-checked svg {
+  color: var(--complex-accent-text, var(--complex-primary, #131f24)) !important;
+  stroke: var(--complex-accent-text, var(--complex-primary, #131f24)) !important;
+}
+
+.duo-complex-duty-status {
+  background-color: var(--complex-primary, #131f24) !important;
+  border-style: solid !important;
+  border-width: 2px 2px 3px 2px !important;
+  border-color: var(--complex-border, #2b4550) var(--complex-border, #2b4550) var(--complex-card-shadow, #0d161a) var(--complex-border, #2b4550) !important;
+  color: rgba(255, 255, 255, 0.75) !important;
+  border-radius: 0.75rem !important;
+  padding: 0.22rem 0.65rem !important;
+  font-weight: 900 !important;
+  white-space: nowrap !important;
+}
+
+.duo-complex-duty-status.is-assigned {
+  background-color: rgba(var(--complex-accent-rgb, 255, 200, 0), 0.18) !important;
+  border-color: var(--complex-accent, #ffc800) var(--complex-accent, #ffc800) var(--complex-accent-shadow, #e5a500) var(--complex-accent, #ffc800) !important;
+  color: var(--complex-accent, #ffc800) !important;
+}
+
+.duo-complex-modal-footer {
+  background-color: var(--complex-secondary, #1b2e35) !important;
+  border-style: solid !important;
+  border-width: 2px 2px 4px 2px !important;
+  border-color: var(--complex-border, #2b4550) var(--complex-border, #2b4550) var(--complex-card-shadow, #0d161a) var(--complex-border, #2b4550) !important;
+  border-radius: 1.25rem !important;
+  padding: 0.75rem 0.9rem !important;
+}
+
+/* Custom 3D Mosque / Option Select Trigger & Menu ("والخيارات") */
+button.duo-complex-select-trigger {
+  width: 100% !important;
+  text-align: right !important;
+  background-color: var(--complex-primary, #131f24) !important;
+  border-style: solid !important;
+  border-width: 2px 2px 5px 2px !important;
+  border-color: var(--complex-border, #2b4550) var(--complex-border, #2b4550) var(--complex-card-shadow, #0d161a) var(--complex-border, #2b4550) !important;
+  border-radius: 1.25rem !important;
+  padding: 0.65rem 0.85rem !important;
+  color: var(--complex-text, #ffffff) !important;
+  font-weight: 900 !important;
+  transition: all 0.14s cubic-bezier(0.4, 0, 0.2, 1) !important;
+}
+
+button.duo-complex-select-trigger:hover:not(:disabled),
+button.duo-complex-select-trigger.is-open {
+  background-color: var(--complex-secondary, #1b2e35) !important;
+  border-color: var(--complex-accent, #ffc800) var(--complex-accent, #ffc800) var(--complex-accent-shadow, #e5a500) var(--complex-accent, #ffc800) !important;
+  box-shadow: 0 6px 18px rgba(var(--complex-accent-rgb, 255, 200, 0), 0.22) !important;
+}
+
+button.duo-complex-select-trigger:active:not(:disabled) {
+  transform: translateY(2px) !important;
+  border-bottom-width: 2px !important;
+}
+
+.duo-complex-select-menu {
+  background-color: var(--complex-primary, #131f24) !important;
+  border-style: solid !important;
+  border-width: 2px 2px 6px 2px !important;
+  border-color: var(--complex-accent, #ffc800) var(--complex-accent, #ffc800) var(--complex-accent-shadow, #e5a500) var(--complex-accent, #ffc800) !important;
+  border-radius: 1.45rem !important;
+  padding: 0.7rem !important;
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.45), 0 0 0 3px rgba(var(--complex-accent-rgb, 255, 200, 0), 0.12) !important;
+}
+
+/* Custom 3D Interactive Time Trigger & Options Panel */
+button.duo-complex-time-trigger {
+  width: 100% !important;
+  background-color: var(--complex-primary, #131f24) !important;
+  border-style: solid !important;
+  border-width: 2px 2px 4px 2px !important;
+  border-color: var(--complex-border, #2b4550) var(--complex-border, #2b4550) var(--complex-card-shadow, #0d161a) var(--complex-border, #2b4550) !important;
+  border-radius: 1rem !important;
+  padding: 0.5rem 0.65rem !important;
+  color: var(--complex-text, #ffffff) !important;
+  font-weight: 900 !important;
+  transition: all 0.12s cubic-bezier(0.4, 0, 0.2, 1) !important;
+}
+
+button.duo-complex-time-trigger:hover:not(:disabled),
+button.duo-complex-time-trigger.is-open {
+  background-color: var(--complex-card, #203843) !important;
+  border-color: var(--complex-accent, #ffc800) var(--complex-accent, #ffc800) var(--complex-accent-shadow, #e5a500) var(--complex-accent, #ffc800) !important;
+  box-shadow: 0 4px 14px rgba(var(--complex-accent-rgb, 255, 200, 0), 0.24) !important;
+}
+
+button.duo-complex-time-trigger:active:not(:disabled) {
+  transform: translateY(2px) !important;
+  border-bottom-width: 2px !important;
+}
+
+.duo-complex-time-popover {
+  background-color: var(--complex-primary, #131f24) !important;
+  border-style: solid !important;
+  border-width: 2px 2px 6px 2px !important;
+  border-color: var(--complex-accent, #ffc800) var(--complex-accent, #ffc800) var(--complex-accent-shadow, #e5a500) var(--complex-accent, #ffc800) !important;
+  border-radius: 1.45rem !important;
+  padding: 0.9rem !important;
+  box-shadow: 0 16px 36px rgba(0, 0, 0, 0.5), 0 0 0 3px rgba(var(--complex-accent-rgb, 255, 200, 0), 0.14) !important;
+}
+
+/* ========================================================================= */
+/* VIEW 1: Teacher Daily Self Check-In & Check-Out (Duolingo 3D Complex)     */
+/* ========================================================================= */
+.duo-complex-self-status-chip {
+  background-color: var(--complex-primary, #131f24) !important;
+  border-style: solid !important;
+  border-width: 2px 2px 4px 2px !important;
+  border-color: var(--complex-accent, #ffc800) var(--complex-accent, #ffc800) var(--complex-accent-shadow, #e5a500) var(--complex-accent, #ffc800) !important;
+  color: var(--complex-accent, #ffc800) !important;
+  border-radius: 0.9rem !important;
+  padding: 0.28rem 0.75rem !important;
+  font-weight: 900 !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 0.35rem !important;
+  white-space: nowrap !important;
+}
+
+.duo-complex-self-status-chip--done {
+  background-color: rgba(var(--complex-accent-rgb, 255, 200, 0), 0.18) !important;
+  border-color: var(--complex-accent, #ffc800) var(--complex-accent, #ffc800) var(--complex-accent-shadow, #e5a500) var(--complex-accent, #ffc800) !important;
+  color: var(--complex-accent, #ffc800) !important;
+}
+
+.duo-complex-self-status-chip--late {
+  background-color: rgba(245, 158, 11, 0.16) !important;
+  border-color: #fbbf24 #fbbf24 #b45309 #fbbf24 !important;
+  color: #fde68a !important;
+}
+
+.duo-complex-self-status-chip--ended {
+  background-color: rgba(239, 68, 68, 0.16) !important;
+  border-color: #f87171 #f87171 #b91c1c #f87171 !important;
+  color: #fecaca !important;
+}
+
+.duo-complex-self-notice {
+  background-color: var(--complex-secondary, #1b2e35) !important;
+  background-image: linear-gradient(
+    135deg,
+    rgba(var(--complex-accent-rgb, 255, 200, 0), 0.14),
+    rgba(var(--complex-accent-rgb, 255, 200, 0), 0.03)
+  ) !important;
+  border-style: solid !important;
+  border-width: 2px 2px 4px 2px !important;
+  border-color: var(--complex-accent, #ffc800) var(--complex-accent, #ffc800) var(--complex-accent-shadow, #e5a500) var(--complex-accent, #ffc800) !important;
+  color: var(--complex-text, #ffffff) !important;
+  border-radius: 1.15rem !important;
+  padding: 0.7rem 0.9rem !important;
+  font-weight: 800 !important;
+}
+
+.duo-complex-self-notice svg {
+  color: var(--complex-accent, #ffc800) !important;
+  stroke: var(--complex-accent, #ffc800) !important;
+}
+
+.duo-complex-self-notice--late {
+  background-color: var(--complex-secondary, #1b2e35) !important;
+  background-image: linear-gradient(
+    135deg,
+    rgba(245, 158, 11, 0.16),
+    rgba(var(--complex-accent-rgb, 255, 200, 0), 0.05)
+  ) !important;
+  border-color: var(--complex-accent, #ffc800) var(--complex-accent, #ffc800) #b45309 var(--complex-accent, #ffc800) !important;
+  color: var(--complex-text, #ffffff) !important;
+}
+
+.duo-complex-self-notice--ended {
+  background-color: var(--complex-secondary, #1b2e35) !important;
+  background-image: linear-gradient(135deg, rgba(239, 68, 68, 0.18), rgba(239, 68, 68, 0.04)) !important;
+  border-color: #f87171 #f87171 #b91c1c #f87171 !important;
+  color: #fecaca !important;
+}
+
+.duo-complex-self-notice--ended svg {
+  color: #fca5a5 !important;
+  stroke: #fca5a5 !important;
+}
+
+button.duo-complex-self-action-btn {
+  background-image: none !important;
+  background-color: var(--complex-accent, #ffc800) !important;
+  border-style: solid !important;
+  border-width: 2px 2px 5px 2px !important;
+  border-color: var(--complex-accent, #ffc800) var(--complex-accent, #ffc800) var(--complex-accent-shadow, #e5a500) var(--complex-accent, #ffc800) !important;
+  color: var(--complex-accent-text, var(--complex-primary, #131f24)) !important;
+  border-radius: 1.15rem !important;
+  padding: 0.78rem 0.9rem !important;
+  font-weight: 900 !important;
+  box-shadow: 0 6px 16px rgba(var(--complex-accent-rgb, 255, 200, 0), 0.26) !important;
+  transition: all 0.12s cubic-bezier(0.4, 0, 0.2, 1) !important;
+}
+
+button.duo-complex-self-action-btn svg {
+  color: var(--complex-accent-text, var(--complex-primary, #131f24)) !important;
+  stroke: var(--complex-accent-text, var(--complex-primary, #131f24)) !important;
+}
+
+button.duo-complex-self-action-btn:hover:not(:disabled) {
+  filter: brightness(1.06) !important;
+  box-shadow: 0 8px 20px rgba(var(--complex-accent-rgb, 255, 200, 0), 0.36) !important;
+}
+
+button.duo-complex-self-action-btn:active:not(:disabled) {
+  transform: translateY(2px) !important;
+  border-bottom-width: 2px !important;
+}
+
+button.duo-complex-self-action-btn.is-locked,
+button.duo-complex-self-action-btn:disabled {
+  background-image: none !important;
+  background-color: var(--complex-secondary, #1b2e35) !important;
+  border-style: solid !important;
+  border-width: 2px 2px 4px 2px !important;
+  border-color: var(--complex-border, #2b4550) var(--complex-border, #2b4550) var(--complex-card-shadow, #0d161a) var(--complex-border, #2b4550) !important;
+  color: rgba(255, 255, 255, 0.65) !important;
+  box-shadow: none !important;
+  opacity: 0.88 !important;
+}
+
+button.duo-complex-self-action-btn.is-locked svg,
+button.duo-complex-self-action-btn:disabled svg {
+  color: var(--complex-subtext, #ffd233) !important;
+  stroke: var(--complex-subtext, #ffd233) !important;
+  opacity: 0.8 !important;
+}
+
+button.duo-complex-self-action-btn.is-completed {
+  background-image: none !important;
+  background-color: var(--complex-card, #203843) !important;
+  border-style: solid !important;
+  border-width: 2px 2px 4px 2px !important;
+  border-color: var(--complex-accent, #ffc800) var(--complex-accent, #ffc800) var(--complex-accent-shadow, #e5a500) var(--complex-accent, #ffc800) !important;
+  color: var(--complex-accent, #ffc800) !important;
+  box-shadow: none !important;
+  opacity: 1 !important;
+}
+
+button.duo-complex-self-action-btn.is-completed svg {
+  color: var(--complex-accent, #ffc800) !important;
+  stroke: var(--complex-accent, #ffc800) !important;
+  opacity: 1 !important;
+}
+
+
+/* ========================================================================= */
+/* Print & PDF Export Rules                                                  */
+/* ========================================================================= */
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 8mm;
+  }
+
+  html, body {
+    background: #ffffff !important;
+    color: #0f172a !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  #printable-quranic-document {
+    background: #ffffff !important;
+    color: #0f172a !important;
+    margin: 0 auto !important;
+    box-shadow: none !important;
+    border: 2px solid #ffc800 !important;
+    max-width: 194mm !important;
+  }
+}
+
+/* ========================================================================= */
+/* Cross-Device Horizontal Slider & Responsive Viewport Safeguards           */
+/* ========================================================================= */
+.scrollbar-none {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
+}
+
+.slider-horizontal {
+  -webkit-overflow-scrolling: touch;
+  scroll-behavior: smooth;
+  overscroll-behavior-x: contain;
+}
+
+.overflow-x-auto {
+  -webkit-overflow-scrolling: touch;
+}
+
+@media (max-width: 640px) {
+  .duo-complex-datepicker-popover,
+  .duo-complex-time-popover,
+  .duo-complex-select-menu {
+    max-width: calc(100vw - 1.25rem) !important;
+  }
+
+  .duo-complex-modal-shell {
+    border-radius: 1.5rem !important;
+  }
+
+  .duo-complex-records-shell {
+    border-radius: 1.35rem !important;
+  }
+}
+
