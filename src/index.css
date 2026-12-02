@@ -1,0 +1,331 @@
+@import "tailwindcss";
+
+@font-face {
+  font-family: 'UthmanicHafs';
+  src: url('/fonts/UthmanicHafs.woff2') format('woff2'),
+       url('/fonts/UthmanicHafs.ttf') format('truetype');
+  font-weight: normal;
+  font-style: normal;
+  font-display: swap;
+}
+
+@layer base {
+  :root {
+    --omran-bg: #F8FAFC;
+    --omran-surface: #FFFFFF;
+    --omran-primary: #FFFFFF;
+    --omran-secondary: #FFF7ED;
+    --omran-card: #FFFFFF;
+    --omran-card-shadow: #CBD5E1;
+    --omran-border: #E2E8F0;
+    --omran-accent: #EA580C;
+    --omran-accent-hover: #F97316;
+    --omran-accent-shadow: #C2410C;
+    --omran-accent-soft: #FFF7ED;
+    --omran-accent-soft-border: #FED7AA;
+    --omran-accent-ink: #C2410C;
+    --omran-accent-text: #FFFFFF;
+    --omran-accent-rgb: 234, 88, 12;
+    --omran-text: #0F172A;
+    --omran-muted: #475569;
+    --omran-input-bg: #F8FAFC;
+
+    --complex-primary: #FFFFFF;
+    --complex-primary-rgb: 255, 255, 255;
+    --complex-secondary: #FFF7ED;
+    --complex-secondary-rgb: 255, 247, 237;
+    --complex-accent: #EA580C;
+    --complex-accent-rgb: 234, 88, 12;
+    --complex-accent-shadow: #C2410C;
+    --complex-accent-text: #FFFFFF;
+    --complex-bg: #F8FAFC;
+    --complex-bg-rgb: 248, 250, 252;
+    --complex-card: #FFFFFF;
+    --complex-card-rgb: 255, 255, 255;
+    --complex-card-shadow: #CBD5E1;
+    --complex-border: #E2E8F0;
+    --complex-border-rgb: 226, 232, 240;
+    --complex-text: #0F172A;
+    --complex-subtext: #475569;
+    --complex-subtext-rgb: 71, 85, 105;
+    --complex-secondary-shadow: #E2E8F0;
+  }
+
+  html {
+    font-family: 'Cairo', 'Tajawal', 'Almarai', system-ui, -apple-system, sans-serif;
+    background-color: var(--omran-bg);
+    color: var(--omran-text);
+    scroll-behavior: smooth;
+    -webkit-tap-highlight-color: transparent;
+    -webkit-text-size-adjust: 100%;
+  }
+
+  body {
+    background-color: var(--omran-bg);
+    color: var(--omran-text);
+    overflow-x: clip;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  h1, h2, h3, h4, .font-heading {
+    font-family: 'Cairo', 'Tajawal', sans-serif;
+  }
+
+  .font-quran, .uthmanic-text {
+    font-family: 'UthmanicHafs', 'Amiri Quran', 'Scheherazade New', serif;
+  }
+}
+
+/* Tactile Duolingo Surface & Button Helpers bound to Active Complex Theme */
+.duo-card-white {
+  background-color: var(--omran-card, #FFFFFF);
+  border: 2px solid var(--omran-border, #E2E8F0);
+  border-bottom-width: 4px;
+  border-bottom-color: var(--omran-card-shadow, #CBD5E1);
+  border-radius: 1.5rem;
+}
+
+.duo-btn-orange {
+  background-color: var(--omran-accent, #EA580C);
+  color: var(--omran-accent-text, #FFFFFF);
+  border: 2px solid var(--omran-accent, #EA580C);
+  border-bottom-width: 4px;
+  border-bottom-color: var(--omran-accent-shadow, #C2410C);
+  transition: transform 140ms ease, filter 140ms ease;
+}
+
+.duo-btn-orange:hover {
+  filter: brightness(1.06);
+}
+
+.duo-btn-orange:active {
+  transform: translateY(2px);
+  border-bottom-width: 2px;
+}
+
+.duo-btn-white {
+  background-color: var(--omran-card, #FFFFFF);
+  color: var(--omran-text, #0F172A);
+  border: 2px solid var(--omran-border, #E2E8F0);
+  border-bottom-width: 4px;
+  border-bottom-color: var(--omran-card-shadow, #CBD5E1);
+  transition: transform 140ms ease, border-color 140ms ease, background-color 140ms ease;
+}
+
+.duo-btn-white:hover {
+  border-color: var(--omran-accent-soft-border, #FDBA74);
+  background-color: var(--omran-accent-soft, #FFF7ED);
+}
+
+.duo-btn-white:active {
+  transform: translateY(2px);
+  border-bottom-width: 2px;
+}
+
+/* Subtle Thin Scrollbar */
+.scrollbar-thin::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.scrollbar-thin::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.scrollbar-thin::-webkit-scrollbar-thumb {
+  background-color: rgba(148, 163, 184, 0.45);
+  border-radius: 9999px;
+}
+
+.scrollbar-thin::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(var(--omran-accent-rgb, 234, 88, 12), 0.65);
+}
+
+/* Smooth Shimmer for Skeletons */
+@keyframes omranShimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+.omran-shimmer {
+  background: linear-gradient(
+    90deg,
+    var(--omran-border, #F1F5F9) 25%,
+    var(--omran-accent-soft, #FFF7ED) 50%,
+    var(--omran-border, #F1F5F9) 75%
+  );
+  background-size: 200% 100%;
+  animation: omranShimmer 1.6s infinite linear;
+}
+
+/* Pulse Highlight Helper (Assistant Navigation) */
+@keyframes omranHighlightPulse {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(var(--omran-accent-rgb, 234, 88, 12), 0.45);
+  }
+  50% {
+    box-shadow: 0 0 0 8px rgba(var(--omran-accent-rgb, 234, 88, 12), 0);
+  }
+}
+
+.omran-highlight-pulse {
+  outline: 3px solid var(--omran-accent, #EA580C) !important;
+  outline-offset: 2px;
+  animation: omranHighlightPulse 1.4s ease-in-out 2;
+}
+
+/* Print Rules */
+@media print {
+  body {
+    background-color: #FFFFFF !important;
+    color: #0F172A !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .omran-shimmer,
+  .omran-highlight-pulse {
+    animation: none !important;
+  }
+}
+
+/* =========================================================================
+   Dynamic Complex Theme Bridge for Legacy Sub-Tabs & Modals
+   Strictly reads active --omran-* CSS custom properties set by the supervisor!
+   ========================================================================= */
+.omran-legacy-bridge {
+  color: var(--omran-text, #0F172A);
+}
+
+.omran-legacy-bridge [class*="bg-[#022c22]"],
+.omran-legacy-bridge [class*="bg-[#011a14]"],
+.omran-legacy-bridge [class*="bg-[#131f24]"],
+.omran-legacy-bridge [class*="bg-[#10191d]"],
+.omran-legacy-bridge [class*="bg-[#221007]"] {
+  background-color: var(--omran-bg, #F8FAFC) !important;
+  color: var(--omran-text, #0F172A) !important;
+}
+
+.omran-legacy-bridge [class*="bg-[#064e3b]"],
+.omran-legacy-bridge [class*="bg-[#1b2e35]"],
+.omran-legacy-bridge [class*="bg-[#203843]"],
+.omran-legacy-bridge [class*="bg-[#3b1e10]"],
+.omran-legacy-bridge [class*="bg-[#2e170b]"] {
+  background-color: var(--omran-card, #FFFFFF) !important;
+  color: var(--omran-text, #0F172A) !important;
+}
+
+.omran-legacy-bridge [class~="bg-[#065f46]"],
+.omran-legacy-bridge [class*="bg-[#065f46]/"] {
+  background-color: var(--omran-secondary, #FFF7ED) !important;
+  color: var(--omran-text, #0F172A) !important;
+}
+
+.omran-legacy-bridge [class*="border-[#065f46]"],
+.omran-legacy-bridge [class*="border-[#064e3b]"],
+.omran-legacy-bridge [class*="border-[#2b4550]"],
+.omran-legacy-bridge [class*="border-[#59301b]"] {
+  border-color: var(--omran-border, #E2E8F0) !important;
+}
+
+/* Remap legacy emerald/cream light text onto readable dynamic text color */
+.omran-legacy-bridge .text-white:not([class*="bg-"]):not([style*="color"]),
+.omran-legacy-bridge .text-slate-100:not([class*="bg-"]):not([style*="color"]),
+.omran-legacy-bridge .text-slate-200:not([class*="bg-"]):not([style*="color"]),
+.omran-legacy-bridge .text-\[\#f0f9f6\]:not([class*="bg-"]):not([style*="color"]),
+.omran-legacy-bridge .text-\[\#f7ebda\]:not([class*="bg-"]):not([style*="color"]) {
+  color: var(--omran-text, #0F172A) !important;
+}
+
+.omran-legacy-bridge .text-slate-300:not([class*="bg-"]):not([style*="color"]),
+.omran-legacy-bridge .text-slate-400:not([class*="bg-"]):not([style*="color"]),
+.omran-legacy-bridge .text-\[\#86efac\]:not([class*="bg-"]):not([style*="color"]) {
+  color: var(--omran-muted, #475569) !important;
+}
+
+/* Keep crisp white text inside vibrant solid semantic buttons */
+.omran-legacy-bridge button[class*="bg-[#EA580C]"],
+.omran-legacy-bridge button[class*="bg-orange-"],
+.omran-legacy-bridge button[class*="bg-emerald-6"],
+.omran-legacy-bridge button[class*="bg-emerald-5"],
+.omran-legacy-bridge button[class*="bg-red-6"],
+.omran-legacy-bridge button[class*="bg-red-5"],
+.omran-legacy-bridge button[class*="bg-blue-6"],
+.omran-legacy-bridge button[class*="bg-purple-6"] {
+  color: #FFFFFF !important;
+}
+
+/* Map ALL legacy solid gold/amber buttons, badges & icon boxes into Active Complex Accent */
+.omran-legacy-bridge [class~="bg-[#fbbf24]"],
+.omran-legacy-bridge [class~="bg-[#ffc800]"],
+.omran-legacy-bridge [class~="bg-[#f59e0b]"],
+.omran-legacy-bridge [class~="bg-[#f96b05]"],
+.omran-legacy-bridge [class~="bg-[#ff9600]"],
+.omran-legacy-bridge button[class*="bg-amber-400"],
+.omran-legacy-bridge button[class*="bg-amber-500"] {
+  background-color: var(--omran-accent, #EA580C) !important;
+  border-color: var(--omran-accent-shadow, #C2410C) !important;
+  color: var(--omran-accent-text, #FFFFFF) !important;
+}
+
+.omran-legacy-bridge [class~="bg-[#fbbf24]"] .text-\[\#064e3b\],
+.omran-legacy-bridge [class~="bg-[#fbbf24]"] .text-\[\#022c22\],
+.omran-legacy-bridge [class~="bg-[#ffc800]"] .text-\[\#064e3b\],
+.omran-legacy-bridge [class~="bg-[#ffc800]"] .text-\[\#022c22\],
+.omran-legacy-bridge [class~="bg-[#f59e0b]"] .text-\[\#064e3b\],
+.omran-legacy-bridge [class~="bg-[#f59e0b]"] .text-\[\#022c22\] {
+  color: var(--omran-accent-text, #FFFFFF) !important;
+}
+
+/* Map translucent legacy amber fills/borders to dynamic soft accent */
+.omran-legacy-bridge [class*="bg-[#fbbf24]/"],
+.omran-legacy-bridge [class*="bg-[#ffc800]/"],
+.omran-legacy-bridge [class*="bg-[#f59e0b]/"] {
+  background-color: var(--omran-accent-soft, #FFF7ED) !important;
+}
+
+.omran-legacy-bridge [class~="border-[#fbbf24]"],
+.omran-legacy-bridge [class~="border-[#ffc800]"],
+.omran-legacy-bridge [class~="border-[#f59e0b]"] {
+  border-color: var(--omran-accent, #EA580C) !important;
+}
+
+.omran-legacy-bridge [class*="border-[#fbbf24]/"],
+.omran-legacy-bridge [class*="border-[#ffc800]/"] {
+  border-color: var(--omran-accent-soft-border, #FED7AA) !important;
+}
+
+.omran-legacy-bridge .text-\[\#fbbf24\],
+.omran-legacy-bridge .text-\[\#ffc800\],
+.omran-legacy-bridge .text-\[\#f96b05\],
+.omran-legacy-bridge .text-\[\#f59e0b\],
+.omran-legacy-bridge .text-\[\#ff9600\],
+.omran-legacy-bridge .text-amber-300,
+.omran-legacy-bridge .text-amber-400 {
+  color: var(--omran-accent-ink, #C2410C) !important;
+}
+
+.omran-legacy-bridge input:not([type="checkbox"]):not([type="radio"]),
+.omran-legacy-bridge select,
+.omran-legacy-bridge textarea {
+  background-color: var(--omran-input-bg, #FFFFFF) !important;
+  color: var(--omran-text, #0F172A) !important;
+  border-color: var(--omran-border, #CBD5E1) !important;
+}
+
+.omran-legacy-bridge input:focus,
+.omran-legacy-bridge select:focus,
+.omran-legacy-bridge textarea:focus {
+  border-color: var(--omran-accent, #EA580C) !important;
+  outline: none;
+}
+
+.omran-legacy-bridge th {
+  background-color: var(--omran-accent-soft, #FFF7ED) !important;
+  color: var(--omran-accent-ink, #9A3412) !important;
+  border-color: var(--omran-accent-soft-border, #FED7AA) !important;
+}
