@@ -118,6 +118,73 @@ export const ComplexManagementModal: React.FC<ComplexManagementModalProps> = ({
 
   // Complex edit / create state
   const [editingComplex, setEditingComplex] = useState<Partial<QuranComplex> | null>(null);
+  // Import secondary halaqah DB state
+  const [isImportSecOpen, setIsImportSecOpen] = useState(false);
+  const [importTargetComplexId, setImportTargetComplexId] = useState<string>('');
+  const [importSecRawSnippet, setImportSecRawSnippet] = useState('');
+  const [importSecProjId, setImportSecProjId] = useState('');
+  const [importSecApiKey, setImportSecApiKey] = useState('');
+  const [importSecDbId, setImportSecDbId] = useState('(default)');
+  const [isImportingSecDb, setIsImportingSecDb] = useState(false);
+  const [importSecProgress, setImportSecProgress] = useState<{ pct: number; detail: string } | null>(null);
+  const [importSecError, setImportSecError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!importTargetComplexId && complexes.length > 0) {
+      setImportTargetComplexId(complexes[0].id);
+    }
+  }, [complexes, importTargetComplexId]);
+
+  const handleParseImportSecSnippet = (val: string) => {
+    setImportSecRawSnippet(val);
+    const extract = (k: string) => val.match(new RegExp(`["']?${k}["']?\\s*:\\s*["']([^"']+)["']`))?.[1]?.trim() || '';
+    const pId = extract('projectId');
+    const aKey = extract('apiKey');
+    const dId = extract('databaseId');
+    if (pId) setImportSecProjId(pId);
+    if (aKey) setImportSecApiKey(aKey);
+    if (dId) setImportSecDbId(dId);
+  };
+
+  const handleImportSecondaryHalaqahSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const destCompId = importTargetComplexId || complexes[0]?.id;
+    if (!destCompId || !importSecProjId.trim() || !importSecApiKey.trim()) {
+      setImportSecError('يرجى تحديد المجمع المستهدف وإدخال Project ID و Web API Key للقاعدة الثانوية.');
+      return;
+    }
+    setIsImportingSecDb(true);
+    setImportSecError(null);
+    setImportSecProgress({ pct: 5, detail: 'جاري تهيئة الاتصال...' });
+    try {
+      const res = await OmranDataService.importSecondaryHalaqahDatabase(
+        {
+          projectId: importSecProjId.trim(),
+          apiKey: importSecApiKey.trim(),
+          databaseId: importSecDbId.trim() || '(default)'
+        },
+        destCompId,
+        (pct, detail) => setImportSecProgress({ pct, detail })
+      );
+      const freshStudents = await OmranDataService.loadStudents();
+      const freshHalaqahs = await OmranDataService.loadHalaqahs();
+      onStudentsUpdated?.(freshStudents);
+      onHalaqahsUpdated?.(freshHalaqahs);
+      setStatusMsg({
+        type: 'success',
+        text: `تم استيراد الحلقة بنجاح (${res.halaqahsImported} حلقة، ${res.studentsImported} طالباً، ${res.teachersImported} معلم)!`
+      });
+      setIsImportSecOpen(false);
+      setImportSecRawSnippet('');
+      setImportSecProjId('');
+      setImportSecApiKey('');
+      setImportSecProgress(null);
+    } catch (err: any) {
+      setImportSecError(err?.message || 'تعذر استيراد قاعدة البيانات الثانوية.');
+    } finally {
+      setIsImportingSecDb(false);
+    }
+  };
   const [isNewComplex, setIsNewComplex] = useState(false);
 
   // Auto-open target complex for editing and theme customization
@@ -289,6 +356,7 @@ export const ComplexManagementModal: React.FC<ComplexManagementModalProps> = ({
         databaseConfig: editingComplex.databaseConfig,
         logoUrl: editingComplex.logoUrl || undefined,
         stampUrl: editingComplex.stampUrl || undefined,
+        stampEnabled: typeof editingComplex.stampEnabled === 'boolean' ? editingComplex.stampEnabled : false,
         theme: editingComplex.theme || undefined,
         complexType: editingComplex.complexType || 'single_complex',
         mosques: editingComplex.mosques || [],
@@ -642,7 +710,23 @@ export const ComplexManagementModal: React.FC<ComplexManagementModalProps> = ({
             )}
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {(isSupervisor || isDeveloper) && complexes.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setImportSecError(null);
+                  setImportSecProgress(null);
+                  setIsImportSecOpen(true);
+                }}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-900/80 hover:bg-emerald-800 text-emerald-200 hover:text-white text-xs font-bold border border-emerald-500/40 transition-all cursor-pointer"
+                title="استيراد حلقة أو مسجد مفصول من قاعدة Firebase ثانوية إلى هذا المجمع"
+              >
+                <Database className="w-3.5 h-3.5 text-emerald-300" />
+                <span>استيراد حلقة من قاعدة بيانات ثانوية</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={handleRepairAndSyncAll}
@@ -1072,11 +1156,11 @@ export const ComplexManagementModal: React.FC<ComplexManagementModalProps> = ({
                               }
                               try {
                                 const compressed = await compressImageToDataUrl(file, 512, 512, 0.88);
-                                setEditingComplex(prev => ({ ...prev, stampUrl: compressed }));
+                                setEditingComplex(prev => ({ ...prev, stampUrl: compressed, stampEnabled: true }));
                               } catch {
                                 const reader = new FileReader();
                                 reader.onload = () => {
-                                  setEditingComplex(prev => ({ ...prev, stampUrl: reader.result as string }));
+                                  setEditingComplex(prev => ({ ...prev, stampUrl: reader.result as string, stampEnabled: true }));
                                 };
                                 reader.readAsDataURL(file);
                               }
@@ -1086,7 +1170,7 @@ export const ComplexManagementModal: React.FC<ComplexManagementModalProps> = ({
                         {editingComplex.stampUrl && (
                           <button
                             type="button"
-                            onClick={() => setEditingComplex(prev => ({ ...prev, stampUrl: undefined }))}
+                            onClick={() => setEditingComplex(prev => ({ ...prev, stampUrl: undefined, stampEnabled: false }))}
                             className="block text-[10px] text-red-300 hover:text-red-100 underline cursor-pointer"
                           >
                             حذف الختم
@@ -1959,6 +2043,135 @@ export const ComplexManagementModal: React.FC<ComplexManagementModalProps> = ({
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* IMPORT SECONDARY HALAQAH DATABASE MODAL */}
+      {isImportSecOpen && (
+        <div className="fixed inset-0 z-[75] flex items-center justify-center p-4 bg-black/85 backdrop-blur-sm">
+          <form
+            onSubmit={handleImportSecondaryHalaqahSubmit}
+            className="bg-[#022c22] border-2 border-emerald-500/60 rounded-3xl p-6 max-w-lg w-full text-right space-y-4 shadow-2xl"
+          >
+            <div className="flex items-center justify-between pb-2 border-b border-[#065f46]">
+              <div className="flex items-center gap-2 text-emerald-300">
+                <Database className="w-5 h-5" />
+                <h3 className="text-base font-black text-white">استيراد حلقة من قاعدة بيانات ثانوية</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => !isImportingSecDb && setIsImportSecOpen(false)}
+                className="p-1 rounded-lg hover:bg-white/10 text-slate-300 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <p className="text-xs text-emerald-200/90 leading-relaxed">
+              أدخل إعدادات مشروع Firebase الخاص بالحلقة المفصولة لسحب الحلقة ومعلميها وطلابها وسجلاتهم وربطهم تلقائياً بهذا المجمع.
+            </p>
+
+            {complexes.length > 1 && (
+              <div>
+                <label className="block text-[11px] font-bold text-emerald-200 mb-1">المجمع المستهدف للربط:</label>
+                <select
+                  value={importTargetComplexId}
+                  onChange={e => setImportTargetComplexId(e.target.value)}
+                  className="w-full bg-[#064e3b] border border-[#065f46] rounded-xl px-3 py-2 text-xs text-white font-bold"
+                >
+                  {complexes.map(c => (
+                    <option key={c.id} value={c.id}>{c.name}</option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            <div>
+              <label className="block text-[11px] font-bold text-amber-300 mb-1">لصق كود firebaseConfig (استخراج تلقائي):</label>
+              <textarea
+                rows={2}
+                value={importSecRawSnippet}
+                onChange={e => handleParseImportSecSnippet(e.target.value)}
+                placeholder='const firebaseConfig = { apiKey: "AIzaSy...", projectId: "secondary-halaqah-db", ... };'
+                className="w-full bg-[#064e3b]/60 border border-[#065f46] rounded-xl p-2.5 text-xs text-white font-mono outline-none"
+                dir="ltr"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <div>
+                <label className="block text-[10px] font-bold text-emerald-200 mb-1">Project ID *</label>
+                <input
+                  type="text"
+                  required
+                  value={importSecProjId}
+                  onChange={e => setImportSecProjId(e.target.value)}
+                  placeholder="project-id"
+                  className="w-full bg-[#064e3b] border border-[#065f46] rounded-xl px-2.5 py-2 text-xs text-white font-mono outline-none"
+                  dir="ltr"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-bold text-emerald-200 mb-1">Web API Key *</label>
+                <input
+                  type="text"
+                  required
+                  value={importSecApiKey}
+                  onChange={e => setImportSecApiKey(e.target.value)}
+                  placeholder="AIzaSy..."
+                  className="w-full bg-[#064e3b] border border-[#065f46] rounded-xl px-2.5 py-2 text-xs text-white font-mono outline-none"
+                  dir="ltr"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-bold text-emerald-200 mb-1">Database ID</label>
+                <input
+                  type="text"
+                  value={importSecDbId}
+                  onChange={e => setImportSecDbId(e.target.value)}
+                  placeholder="(default)"
+                  className="w-full bg-[#064e3b] border border-[#065f46] rounded-xl px-2.5 py-2 text-xs text-white font-mono outline-none"
+                  dir="ltr"
+                />
+              </div>
+            </div>
+
+            {importSecError && (
+              <div className="p-2.5 rounded-xl bg-rose-950/70 border border-rose-500 text-rose-200 text-xs font-bold">
+                {importSecError}
+              </div>
+            )}
+
+            {importSecProgress && (
+              <div className="p-3 rounded-xl bg-[#064e3b]/60 border border-emerald-500/40 space-y-1.5">
+                <div className="flex justify-between text-xs font-bold text-emerald-200">
+                  <span>{importSecProgress.detail}</span>
+                  <span>{importSecProgress.pct}%</span>
+                </div>
+                <div className="w-full h-2 bg-[#022c22] rounded-full overflow-hidden">
+                  <div className="h-full bg-emerald-400 transition-all" style={{ width: `${importSecProgress.pct}%` }} />
+                </div>
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setIsImportSecOpen(false)}
+                disabled={isImportingSecDb}
+                className="px-4 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold cursor-pointer"
+              >
+                إلغاء
+              </button>
+              <button
+                type="submit"
+                disabled={isImportingSecDb}
+                className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-[#022c22] text-xs font-black shadow-lg cursor-pointer disabled:opacity-50"
+              >
+                {isImportingSecDb ? 'جاري الاستيراد...' : 'بدء الاستيراد والربط'}
+              </button>
+            </div>
+          </form>
         </div>
       )}
 

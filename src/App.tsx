@@ -62,7 +62,8 @@ import {
   IssuedCertificate,
   StudentListeningLog,
   LibraryDocument,
-  StudentRegistrationApplication
+  StudentRegistrationApplication,
+  DatabaseQuotaStats
 } from './types';
 import {
   OmranDataService,
@@ -109,6 +110,7 @@ import { BehaviorTab } from './components/tabs/BehaviorTab';
 import { ParentsWhatsAppTab } from './components/tabs/ParentsWhatsAppTab';
 import { ReportsTab } from './components/tabs/ReportsTab';
 import { DataBackupTab } from './components/tabs/DataBackupTab';
+import { DatabasesTab } from './components/tabs/DatabasesTab';
 import { ExamsTab } from './components/tabs/ExamsTab';
 import { AccountsTab } from './components/tabs/AccountsTab';
 import { CertificatesTab } from './components/tabs/CertificatesTab';
@@ -452,6 +454,21 @@ export function App() {
   const [certificates, setCertificates] = useState<IssuedCertificate[]>([]);
   const [listeningLogs, setListeningLogs] = useState<StudentListeningLog[]>([]);
   const [libraryDocs, setLibraryDocs] = useState<LibraryDocument[]>([]);
+  const [databasesStats, setDatabasesStats] = useState<DatabaseQuotaStats[] | undefined>(undefined);
+  const [devAggregatedData, setDevAggregatedData] = useState<{
+    complexes: QuranComplex[];
+    halaqahs: Halaqah[];
+    students: Student[];
+    teachers: TeacherAccount[];
+    dbSummaries: Array<{
+      dbName: string;
+      dbType: 'primary' | 'complex' | 'halaqah';
+      projectId: string;
+      studentsCount: number;
+      teachersCount: number;
+      halaqahsCount: number;
+    }>;
+  } | undefined>(undefined);
   const [libraryDriveUploadVersion, setLibraryDriveUploadVersion] = useState(0);
   const [isLibraryLinkModalOpen, setIsLibraryLinkModalOpen] = useState(false);
   const [pendingLibrarySave, setPendingLibrarySave] = useState<{
@@ -625,26 +642,37 @@ export function App() {
     };
   }, []);
 
-  // Dedicated effect to resolve portal complex securely from cloud if not present in memory
+  // Dedicated effect to resolve portal complex & isolated DB routing before loading portal data
   useEffect(() => {
     if (!portalComplexId) return;
-
-    const found = complexes.find(c => c.id === portalComplexId);
-    if (!found) {
-      OmranDataService.loadComplexes()
-        .then(list => {
-          if (list && list.length > 0) {
-            setComplexes(list);
-            const target = list.find(c => c.id === portalComplexId);
-            if (target) {
-              OmranDataService.setActiveComplex(target);
-            }
-          }
-        })
-        .catch(err => console.warn('Could not load complexes for portal link:', err));
-    } else {
-      OmranDataService.setActiveComplex(found);
-    }
+    let cancelled = false;
+    OmranDataService.resolveComplexDatabaseByIdOrSlug(portalComplexId)
+      .then(res => {
+        if (cancelled) return;
+        if (res.complex) {
+          setComplexes(prev =>
+            prev.some(c => c.id === res.complex!.id)
+              ? prev.map(c => (c.id === res.complex!.id ? res.complex! : c))
+              : [res.complex!, ...prev]
+          );
+          setSelectedComplexId(res.complex.id);
+          loadAllData(false).catch(() => {});
+        } else {
+          OmranDataService.loadComplexes()
+            .then(list => {
+              if (!cancelled && list && list.length > 0) {
+                setComplexes(list);
+                const target = list.find(c => c.id === portalComplexId);
+                if (target) OmranDataService.setActiveComplex(target);
+              }
+            })
+            .catch(() => {});
+        }
+      })
+      .catch(err => console.warn('Could not resolve portal complex DB:', err));
+    return () => {
+      cancelled = true;
+    };
   }, [portalComplexId]);
 
   // Dedicated effect to resolve direct teacher/account link (?u=..., ?teacher=..., etc.),
@@ -1023,6 +1051,27 @@ export function App() {
     );
   }, [currentUser, currentTeacher]);
 
+  // Developer-only cross-DB aggregation & quota stats (strictly undefined for non-developers)
+  useEffect(() => {
+    if (!isDeveloper) {
+      setDatabasesStats(undefined);
+      setDevAggregatedData(undefined);
+      return;
+    }
+    let cancelled = false;
+    Promise.all([
+      OmranDataService.loadDeveloperCrossDatabaseAggregation().catch(() => undefined),
+      OmranDataService.fetchAllDatabasesStats().catch(() => undefined)
+    ]).then(([agg, stats]) => {
+      if (cancelled) return;
+      if (agg) setDevAggregatedData(agg);
+      if (stats) setDatabasesStats(stats);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [isDeveloper, complexes.length]);
+
   // STRICT IMMUNITY: Protect teachers and supervisors from demotion, without hijacking students or direct links
   useEffect(() => {
     if (!currentUser || currentUser.role === 'student' || portalStudentId || directAccountQuery) return;
@@ -1303,14 +1352,26 @@ export function App() {
     }
   }, [isSyncing]);
 
-  // Split DB connection key so switching complexes on Central DB never tears down all 18 collection listeners
+  // Split DB connection key so switching complexes or separated halaqah DBs binds listeners cleanly
   const activeDbKey = useMemo(() => {
+    const scopeType = OmranDataService.getActiveDatabaseScopeType();
+    const lockedCfg = OmranDataService.getActiveLockedConfig();
+    if (scopeType === 'halaqah' && lockedCfg?.projectId) {
+      return `halaqah:${OmranDataService.getActiveHalaqahDbId() || ''}:${lockedCfg.projectId}:${lockedCfg.databaseId || '(default)'}`;
+    }
     const cfg = activeComplex?.databaseConfig;
     if (cfg?.isCustom && cfg.projectId) {
       return `custom:${activeComplex?.id || ''}:${cfg.projectId}:${cfg.databaseId || '(default)'}`;
     }
     return 'central';
-  }, [activeComplex?.id, activeComplex?.databaseConfig?.isCustom, activeComplex?.databaseConfig?.projectId, activeComplex?.databaseConfig?.databaseId]);
+  }, [
+    activeComplex?.id,
+    activeComplex?.databaseConfig?.isCustom,
+    activeComplex?.databaseConfig?.projectId,
+    activeComplex?.databaseConfig?.databaseId,
+    currentUser?.teacherId,
+    currentUser?.studentId
+  ]);
 
   const activeComplexRef = useRef<QuranComplex | null>(activeComplex);
   activeComplexRef.current = activeComplex;
@@ -1906,6 +1967,7 @@ export function App() {
           break;
         }
         case 'portal':
+        case 'databases':
         case 'backup':
         case 'all':
         default: {
@@ -2459,9 +2521,9 @@ export function App() {
     }
   }, [currentUser, isSupervisor, assignedHalaqahs, activeHalaqahId, scopedHalaqahIds, scopedHalaqahs.length]);
 
-  // Guard programmer-only tabs: accounts/ranks and database backup are strictly for Programmer (Mohamed Montaser)
+  // Guard programmer-only tabs: accounts/ranks, databases, and other settings are strictly for Programmer
   useEffect(() => {
-    if (!isDeveloper && (activeTab === 'accounts' || activeTab === 'backup')) {
+    if (!isDeveloper && (activeTab === 'accounts' || activeTab === 'backup' || activeTab === 'databases')) {
       setActiveTab('home');
     }
     if (activeTab === 'recordings') {
@@ -2609,7 +2671,7 @@ export function App() {
   }, [isDeveloper, evaluations, scopedStudentIds]);
 
   // Save session on login with modern snappy cloud sync confirmation
-  const handleLoginSuccess = async (user: { username: string; role: UserRole; studentId?: string; teacherId?: string; complexId?: string }) => {
+  const handleLoginSuccess = async (user: { username: string; role: UserRole; studentId?: string; teacherId?: string; complexId?: string; halaqahId?: string }) => {
     const normalizedRole: UserRole =
       (user.role as string) === 'teacher' || (user.role as string) === 'supervisor' || (user.role as string) === 'developer'
         ? 'admin'
@@ -2625,9 +2687,12 @@ export function App() {
     if (safeUser.complexId) {
       setSelectedComplexId(safeUser.complexId);
       const targetComplex = complexes.find(c => c.id === safeUser.complexId);
-      if (targetComplex) {
+      if (targetComplex && OmranDataService.getActiveDatabaseScopeType() !== 'halaqah') {
         OmranDataService.setActiveComplex(targetComplex);
       }
+    }
+    if (safeUser.halaqahId) {
+      setActiveHalaqahId(safeUser.halaqahId);
     }
     localStorage.setItem('omran_session', JSON.stringify(safeUser));
 
@@ -2640,6 +2705,7 @@ export function App() {
   };
 
   const handleLogout = () => {
+    OmranDataService.clearLockedDatabaseSession();
     setCurrentUser(null);
     clearSavedSessionStorage();
     setPortalStudentId(null);
@@ -4546,7 +4612,8 @@ export function App() {
     ] : []),
     { id: 'library', label: 'المكتبة والأرشيف', icon: FolderArchive, badge: libraryDocs.length > 0 ? libraryDocs.length : undefined },
     ...(isDeveloper ? [
-      { id: 'backup', label: 'النسخ الاحتياطي', icon: Database }
+      { id: 'databases', label: 'قواعد البيانات', icon: Database },
+      { id: 'backup', label: 'أخرى', icon: Sliders }
     ] : [])
   ];
 
@@ -5008,10 +5075,12 @@ export function App() {
             {activeTab === 'reports' && (
               <ReportsTab
                 students={assignedDisplayedStudents}
+                halaqahs={scopedHalaqahs}
                 attendance={displayedAttendance}
                 evaluations={displayedEvaluations}
                 settings={uiScopedSettings}
                 onUpdateSettings={handleUpdateSettings}
+                onSaveComplex={handleSaveComplex}
                 teacherName={currentTeacher?.name || currentUser?.username || scopedSettings.teacherName}
                 certificates={certificates}
                 activeComplex={uiActiveComplex}
@@ -5064,6 +5133,19 @@ export function App() {
               />
             )}
 
+            {activeTab === 'databases' && isDeveloper && (
+              <DatabasesTab
+                complexes={complexes}
+                activeComplex={activeComplex}
+                halaqahs={halaqahs}
+                students={students}
+                settings={settings}
+                googleAuthConfig={googleAuthConfig}
+                onRefreshAllData={() => loadAllData(true)}
+                onStatsLoaded={setDatabasesStats}
+              />
+            )}
+
             {activeTab === 'backup' && isDeveloper && (
               <DataBackupTab
                 onRefreshAllData={loadAllData}
@@ -5072,6 +5154,8 @@ export function App() {
                 isSupervisor={isSupervisor}
                 isDeveloper={isDeveloper}
                 complexes={complexes}
+                activeComplex={activeComplex}
+                settings={settings}
                 onSaveComplex={handleSaveComplex}
                 halaqahs={halaqahs}
                 students={students}
@@ -5263,6 +5347,8 @@ export function App() {
         onSaveComplex={handleSaveComplex}
         chatMessages={chatHistory}
         onUpdateChatMessages={handleUpdateChatMessages}
+        databasesStats={isDeveloper ? databasesStats : undefined}
+        devAggregatedData={isDeveloper ? devAggregatedData : undefined}
       />
 
       {/* Modern Login & Cloud Sync Confirmation Overlay */}

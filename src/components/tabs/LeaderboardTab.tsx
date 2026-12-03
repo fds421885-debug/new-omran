@@ -33,6 +33,12 @@ import {
 } from '../../types';
 import { resolveLightTheme } from '../../lib/themeUtils';
 
+const roundPts = (n: unknown): number => {
+  const num = Number(n);
+  if (!Number.isFinite(num)) return 0;
+  return Math.round(num * 100) / 100;
+};
+
 interface LeaderboardTabProps {
   students: Student[];
   halaqahs: Halaqah[];
@@ -246,11 +252,11 @@ export const LeaderboardTab: React.FC<LeaderboardTabProps> = ({
         : 0;
 
       // 5. Total points: master student points balance
-      const totalPagePoints = Number(st.totalPagePoints) || 0;
-      const computedTotal = examPoints + finalEvalPoints + finalListeningPoints + attendancePoints;
+      const totalPagePoints = roundPts(st.totalPagePoints);
+      const computedTotal = roundPts(examPoints + finalEvalPoints + finalListeningPoints + attendancePoints);
       const totalPoints = typeof st.points === 'number' && st.points > 0
-        ? st.points
-        : Math.max(0, computedTotal + (Number(st.bonusPoints) || 0));
+        ? roundPts(st.points)
+        : roundPts(Math.max(0, computedTotal + (Number(st.bonusPoints) || 0)));
 
       const halaqahName =
         st.halaqahName || (st.halaqahId ? halaqahNameMap.get(st.halaqahId) : undefined) || 'الحلقة القرآنية';
@@ -258,11 +264,11 @@ export const LeaderboardTab: React.FC<LeaderboardTabProps> = ({
       return {
         student: st,
         totalPoints,
-        examPoints,
-        evalPoints: finalEvalPoints,
-        listeningPoints: finalListeningPoints,
+        examPoints: roundPts(examPoints),
+        evalPoints: roundPts(finalEvalPoints),
+        listeningPoints: roundPts(finalListeningPoints),
         pagePoints: totalPagePoints,
-        attendancePoints,
+        attendancePoints: roundPts(attendancePoints),
         presentDays: presentCount,
         absentDays: absentCount,
         completedExams: stSubmissions.length,
@@ -549,15 +555,15 @@ export const LeaderboardTab: React.FC<LeaderboardTabProps> = ({
                 >
                   <div>
                     <span className="text-[10px] font-bold block" style={{ color: themeSubtext }}>تسميع ومعايير</span>
-                    <strong className={`${lightTheme.isDark ? 'text-emerald-400' : 'text-emerald-600'} font-mono text-xs`}>{item.evalPoints}</strong>
+                    <strong className={`${lightTheme.isDark ? 'text-emerald-400' : 'text-emerald-600'} font-mono text-xs`}>{roundPts(item.evalPoints)}</strong>
                   </div>
                   <div>
                     <span className="text-[10px] font-bold block" style={{ color: themeSubtext }}>الاختبارات</span>
-                    <strong className={`${lightTheme.isDark ? 'text-sky-400' : 'text-sky-600'} font-mono text-xs`}>{item.examPoints}</strong>
+                    <strong className={`${lightTheme.isDark ? 'text-sky-400' : 'text-sky-600'} font-mono text-xs`}>{roundPts(item.examPoints)}</strong>
                   </div>
                   <div>
                     <span className="text-[10px] font-bold block" style={{ color: lightTheme.accentInk }}>إجمالي النقاط</span>
-                    <strong className="font-mono text-base font-black" style={{ color: lightTheme.accentInk }}>{item.totalPoints}</strong>
+                    <strong className="font-mono text-base font-black" style={{ color: lightTheme.accentInk }}>{roundPts(item.totalPoints)}</strong>
                   </div>
                 </div>
 
@@ -720,19 +726,19 @@ export const LeaderboardTab: React.FC<LeaderboardTabProps> = ({
                       </td>
                       <td className="p-3 font-bold" style={{ color: themeSubtext }}>{item.halaqahName}</td>
                       <td className={`p-3 text-center font-mono font-bold ${lightTheme.isDark ? 'text-emerald-400' : 'text-emerald-600'}`}>
-                        {item.evalPoints}
+                        {roundPts(item.evalPoints)}
                       </td>
                       <td className={`p-3 text-center font-mono font-bold ${lightTheme.isDark ? 'text-sky-400' : 'text-sky-600'}`}>
-                        {item.examPoints}
+                        {roundPts(item.examPoints)}
                       </td>
                       <td className={`p-3 text-center font-mono font-bold ${lightTheme.isDark ? 'text-purple-400' : 'text-purple-600'}`}>
-                        {item.listeningPoints}
+                        {roundPts(item.listeningPoints)}
                       </td>
                       <td className="p-3 text-center font-mono font-bold" style={{ color: themeSubtext }}>
-                        {item.pagePoints}
+                        {roundPts(item.pagePoints)}
                       </td>
                       <td className="p-3 text-center font-mono text-sm font-black" style={{ color: lightTheme.accentInk }}>
-                        {item.totalPoints}
+                        {roundPts(item.totalPoints)}
                       </td>
                       <td className="p-3 text-left">
                         <div className="flex items-center justify-end gap-1.5">
@@ -837,7 +843,7 @@ export const LeaderboardTab: React.FC<LeaderboardTabProps> = ({
                     </span>
                   </div>
                   <p className="text-xs font-bold mt-0.5" style={{ color: themeSubtext }}>
-                    الحلقة: {breakdownData.halaqahName} • إجمالي رصيد النقاط: <strong className="font-mono text-sm" style={{ color: lightTheme.accentInk }}>{breakdownData.totalPoints} نقطة</strong>
+                    الحلقة: {breakdownData.halaqahName} • إجمالي رصيد النقاط: <strong className="font-mono text-sm" style={{ color: lightTheme.accentInk }}>{roundPts(breakdownData.totalPoints)} نقطة</strong>
                   </p>
                 </div>
               </div>
@@ -859,7 +865,7 @@ export const LeaderboardTab: React.FC<LeaderboardTabProps> = ({
                 style={{ backgroundColor: lightTheme.inputBg, borderColor: themeBorder }}
               >
                 <span className="text-[10px] font-bold block" style={{ color: themeSubtext }}>تقييم التسميع</span>
-                <span className="text-lg font-black font-mono" style={{ color: lightTheme.accentInk }}>{breakdownData.evalPoints}</span>
+                <span className="text-lg font-black font-mono" style={{ color: lightTheme.accentInk }}>{roundPts(breakdownData.evalPoints)}</span>
                 <span className={`text-[10px] font-bold block ${lightTheme.isDark ? 'text-emerald-400' : 'text-emerald-600'}`}>نقطة مكتسبة</span>
               </div>
 
@@ -868,7 +874,7 @@ export const LeaderboardTab: React.FC<LeaderboardTabProps> = ({
                 style={{ backgroundColor: lightTheme.inputBg, borderColor: themeBorder }}
               >
                 <span className="text-[10px] font-bold block" style={{ color: themeSubtext }}>الاختبارات القرآنية</span>
-                <span className="text-lg font-black font-mono" style={{ color: lightTheme.accentInk }}>{breakdownData.examPoints}</span>
+                <span className="text-lg font-black font-mono" style={{ color: lightTheme.accentInk }}>{roundPts(breakdownData.examPoints)}</span>
                 <span className={`text-[10px] font-bold block ${lightTheme.isDark ? 'text-sky-400' : 'text-sky-600'}`}>نقطة معتمدة</span>
               </div>
 
@@ -877,7 +883,7 @@ export const LeaderboardTab: React.FC<LeaderboardTabProps> = ({
                 style={{ backgroundColor: lightTheme.inputBg, borderColor: themeBorder }}
               >
                 <span className="text-[10px] font-bold block" style={{ color: themeSubtext }}>الاستماع القرآني</span>
-                <span className="text-lg font-black font-mono" style={{ color: lightTheme.accentInk }}>{breakdownData.listeningPoints}</span>
+                <span className="text-lg font-black font-mono" style={{ color: lightTheme.accentInk }}>{roundPts(breakdownData.listeningPoints)}</span>
                 <span className={`text-[10px] font-bold block ${lightTheme.isDark ? 'text-purple-400' : 'text-purple-600'}`}>تكرارات منجزة</span>
               </div>
 
@@ -887,7 +893,7 @@ export const LeaderboardTab: React.FC<LeaderboardTabProps> = ({
               >
                 <span className="text-[10px] font-bold block" style={{ color: themeSubtext }}>نقاط تشجيعية / حسم</span>
                 <span className={`text-lg font-black font-mono ${(breakdownData.student.bonusPoints || 0) >= 0 ? (lightTheme.isDark ? 'text-amber-400' : 'text-amber-600') : 'text-rose-500'}`}>
-                  {(breakdownData.student.bonusPoints || 0) >= 0 ? `+${breakdownData.student.bonusPoints || 0}` : breakdownData.student.bonusPoints}
+                  {roundPts(breakdownData.student.bonusPoints || 0) >= 0 ? `+${roundPts(breakdownData.student.bonusPoints || 0)}` : roundPts(breakdownData.student.bonusPoints || 0)}
                 </span>
                 <span className="text-[10px] font-bold block" style={{ color: themeSubtext }}>تعديلات المعلم</span>
               </div>
@@ -901,7 +907,7 @@ export const LeaderboardTab: React.FC<LeaderboardTabProps> = ({
                 }}
               >
                 <span className="text-[10px] font-black block" style={{ color: lightTheme.accentInk }}>إجمالي الرصيد الفعلي</span>
-                <span className="text-lg font-black font-mono" style={{ color: lightTheme.accentInk }}>{breakdownData.totalPoints}</span>
+                <span className="text-lg font-black font-mono" style={{ color: lightTheme.accentInk }}>{roundPts(breakdownData.totalPoints)}</span>
                 <span className="text-[10px] font-bold block" style={{ color: themeSubtext }}>الرصيد المعتمد</span>
               </div>
             </div>
@@ -919,7 +925,7 @@ export const LeaderboardTab: React.FC<LeaderboardTabProps> = ({
                     <span>سجل نقاط التسميع اليومي ({breakdownData.stEvaluations.length})</span>
                   </div>
                   <span className="font-mono font-black" style={{ color: lightTheme.accentInk }}>
-                    المجموع: {breakdownData.evalPoints} نقطة
+                    المجموع: {roundPts(breakdownData.evalPoints)} نقطة
                   </span>
                 </div>
 
@@ -930,7 +936,7 @@ export const LeaderboardTab: React.FC<LeaderboardTabProps> = ({
                 ) : (
                   <div className="max-h-40 overflow-y-auto space-y-2 pr-1">
                     {breakdownData.stEvaluations.map(ev => {
-                      const pts = ev.recitationDetails?.pointsEarnedToday ?? ((ev.recitationDetails?.criteriaPointsEarnedToday || 0) + (ev.recitationDetails?.pagesPointsEarnedToday || 0) + (ev.recitationDetails?.listeningPointsEarnedToday || 0));
+                      const pts = roundPts(ev.recitationDetails?.pointsEarnedToday ?? ((ev.recitationDetails?.criteriaPointsEarnedToday || 0) + (ev.recitationDetails?.pagesPointsEarnedToday || 0) + (ev.recitationDetails?.listeningPointsEarnedToday || 0)));
                       return (
                         <div
                           key={ev.id}
@@ -964,7 +970,7 @@ export const LeaderboardTab: React.FC<LeaderboardTabProps> = ({
                     <span>سجل نقاط الاختبارات القرآنية ({breakdownData.stSubmissions.length})</span>
                   </div>
                   <span className="font-mono font-black" style={{ color: lightTheme.accentInk }}>
-                    المجموع: {breakdownData.examPoints} نقطة
+                    المجموع: {roundPts(breakdownData.examPoints)} نقطة
                   </span>
                 </div>
 
@@ -983,14 +989,14 @@ export const LeaderboardTab: React.FC<LeaderboardTabProps> = ({
                         <div>
                           <span className="font-bold" style={{ color: themeText }}>{sub.examTitle}</span>
                           <span className="text-[11px] block mt-0.5 font-mono" style={{ color: themeSubtext }}>
-                            الدرجة: {sub.totalScoreEarned} من {sub.maxPossibleScore} ({sub.percentage}%)
+                            الدرجة: {roundPts(sub.totalScoreEarned)} من {roundPts(sub.maxPossibleScore)} ({roundPts(sub.percentage)}%)
                           </span>
                         </div>
                         <span
                           className="px-2.5 py-1 rounded-lg font-mono font-bold"
                           style={{ backgroundColor: lightTheme.accentSoft, color: lightTheme.accentInk }}
                         >
-                          +{sub.pointsGrantedForLeaderboard || 0} نقطة شرف
+                          +{roundPts(sub.pointsGrantedForLeaderboard || 0)} نقطة شرف
                         </span>
                       </div>
                     ))}
@@ -1009,14 +1015,14 @@ export const LeaderboardTab: React.FC<LeaderboardTabProps> = ({
                     <span>سجل الاستماع القرآني المكتمل ({breakdownData.completedListenings})</span>
                   </div>
                   <span className="font-mono font-black" style={{ color: lightTheme.accentInk }}>
-                    المجموع: {breakdownData.listeningPoints} نقطة
+                    المجموع: {roundPts(breakdownData.listeningPoints)} نقطة
                   </span>
                 </div>
 
                 {breakdownData.stLogs.length === 0 ? (
                   <p className="text-xs text-center py-2" style={{ color: themeSubtext }}>
                     {breakdownData.listeningPoints > 0
-                      ? `رصيد استماع معتمد: +${breakdownData.listeningPoints} نقطة`
+                      ? `رصيد استماع معتمد: +${roundPts(breakdownData.listeningPoints)} نقطة`
                       : 'لم يتم إتمام أي جلسة استماع قرآني مكتملة بعد.'}
                   </p>
                 ) : (
@@ -1140,7 +1146,7 @@ export const LeaderboardTab: React.FC<LeaderboardTabProps> = ({
                   {pointsActionType === 'award' ? 'منح نقاط تشجيعية للطالب' : 'خصم نقاط جزائية من الطالب'}
                 </h3>
                 <p className="text-xs font-bold" style={{ color: lightTheme.accentInk }}>
-                  {awardModalStudent.name} (رصيده الحالي: {awardModalStudent.points || 0} نقطة)
+                  {awardModalStudent.name} (رصيده الحالي: {roundPts(awardModalStudent.points || 0)} نقطة)
                 </p>
               </div>
             </div>
@@ -1330,8 +1336,8 @@ export const LeaderboardTab: React.FC<LeaderboardTabProps> = ({
                     style={{ color: pointsActionType === 'award' ? lightTheme.accentInk : '#f43f5e' }}
                   >
                     {pointsActionType === 'award'
-                      ? (awardModalStudent.points || 0) + (Number(bonusPointsAmount) || 0)
-                      : Math.max(0, (awardModalStudent.points || 0) - (Number(bonusPointsAmount) || 0))} نقطة
+                      ? roundPts((awardModalStudent.points || 0) + (Number(bonusPointsAmount) || 0))
+                      : roundPts(Math.max(0, (awardModalStudent.points || 0) - (Number(bonusPointsAmount) || 0)))} نقطة
                   </span>
                 </div>
 

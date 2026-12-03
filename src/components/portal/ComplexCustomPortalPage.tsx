@@ -958,6 +958,31 @@ export const ComplexCustomPortalPage: React.FC<ComplexCustomPortalPageProps> = (
         return;
       }
 
+      // 3. Check separated Halaqah DBs registered under this complex
+      try {
+        const registry = await OmranDataService.loadDatabaseRegistry();
+        const complexHalEntries = (registry.halaqahs || []).filter(h => !h.complexId || h.complexId === complex.id);
+        if (complexHalEntries.length > 0) {
+          const authMatch = await OmranDataService.authenticateUserAcrossDatabases(
+            loginIdentifier.trim(),
+            loginPassword.trim(),
+            [complex]
+          );
+          if (authMatch && authMatch.matchedDbType === 'halaqah') {
+            onLoginSuccess(
+              {
+                ...authMatch.user,
+                complexId: complex.id,
+                halaqahId: authMatch.halaqahId
+              },
+              null,
+              null
+            );
+            return;
+          }
+        }
+      } catch {}
+
       setLoginError('لم يتم العثور على حساب مطابق مقيد في هذا المجمع. إذا كنت طالباً جديداً، يمكنك تقديم طلب انضمام.');
     } catch (err: any) {
       setLoginError('حدث خطأ أثناء محاولة تسجيل الدخول.');
@@ -1043,6 +1068,11 @@ export const ComplexCustomPortalPage: React.FC<ComplexCustomPortalPageProps> = (
                 >
                   البوابة الإلكترونية المعتمدة
                 </span>
+                {complex?.databaseConfig?.isCustom && (
+                  <span className="text-[10px] px-2 py-0.5 rounded-xl font-bold border bg-emerald-50 border-emerald-300 text-emerald-700 shrink-0">
+                    قاعدة مستقلة معزولة ✓
+                  </span>
+                )}
                 <span className="text-xs font-bold hidden sm:inline" style={{ color: themeSubtext }}>منظومة عُمْرَان القرآنية</span>
               </div>
               <h1 className="text-sm sm:text-xl font-black font-heading truncate mt-0.5" style={{ color: themeText }}>

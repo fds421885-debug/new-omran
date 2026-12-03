@@ -63,7 +63,11 @@ import {
   StoreItem,
   StorePurchase,
   StoreSettings,
-  DEFAULT_STORE_SETTINGS
+  DEFAULT_STORE_SETTINGS,
+  DatabaseRegistryFirebaseConfig,
+  DatabaseRegistryEntry,
+  DatabaseRegistryState,
+  DatabaseQuotaStats
 } from '../types';
 import { verifyPassword } from '../utils/security';
 import { setFirestoreServerTimeOffset, parseStoreDateMs } from './storeTimeUtils';
@@ -222,19 +226,19 @@ if (typeof window !== 'undefined') {
 export async function safeGetDocs(
   colRef: any,
   timeoutMs = 5000
-): Promise<{ docs: any[]; empty: boolean; forEach: (fn: (doc: any) => void) => void }> {
+): Promise<{ docs: any[]; size: number; empty: boolean; forEach: (fn: (doc: any) => void) => void }> {
   try {
     const isOnline = typeof navigator === 'undefined' || navigator.onLine !== false;
     const serverOrCachePromise = isOnline
       ? getDocsFromServer(colRef).catch(() => getDocs(colRef))
       : getDocs(colRef);
     serverOrCachePromise.catch(() => {});
-    const timeoutPromise = new Promise<{ docs: any[]; empty: boolean; forEach: (fn: any) => void }>((resolve) =>
-      setTimeout(() => resolve({ docs: [], empty: true, forEach: () => {} }), timeoutMs)
+    const timeoutPromise = new Promise<{ docs: any[]; size: number; empty: boolean; forEach: (fn: any) => void }>((resolve) =>
+      setTimeout(() => resolve({ docs: [], size: 0, empty: true, forEach: () => {} }), timeoutMs)
     );
     return await Promise.race([serverOrCachePromise, timeoutPromise]);
   } catch {
-    return { docs: [], empty: true, forEach: () => {} };
+    return { docs: [], size: 0, empty: true, forEach: () => {} };
   }
 }
 
@@ -1326,9 +1330,10 @@ export async function syncTombstonesFromCloud(_force = false): Promise<Tombstone
     const appSet = new Set<string>();
 
     try {
-      const centralSnap = await safeGetDoc(doc(OmranDataService.getCentralDb(), 'settings', 'deleted_records'), 3500);
-      if (centralSnap.exists()) {
-        const data = centralSnap.data();
+      const targetTombDb = OmranDataService.getActiveDb();
+      const snap = await safeGetDoc(doc(targetTombDb, 'settings', 'deleted_records'), 3500);
+      if (snap.exists()) {
+        const data = snap.data();
         if (Array.isArray(data.deletedStudents)) data.deletedStudents.forEach((id: string) => studentSet.add(id));
         if (Array.isArray(data.deletedCertificates)) data.deletedCertificates.forEach((id: string) => certSet.add(id));
         if (Array.isArray(data.deletedComplexes)) data.deletedComplexes.forEach((id: string) => complexSet.add(id));
@@ -1336,22 +1341,6 @@ export async function syncTombstonesFromCloud(_force = false): Promise<Tombstone
         if (Array.isArray(data.deletedExams)) data.deletedExams.forEach((id: string) => examSet.add(id));
         if (Array.isArray(data.deletedTeachers)) data.deletedTeachers.forEach((id: string) => teacherSet.add(id));
         if (Array.isArray(data.deletedApplications)) data.deletedApplications.forEach((id: string) => appSet.add(id));
-      }
-
-      if (OmranDataService.getActiveDb() !== OmranDataService.getCentralDb()) {
-        try {
-          const activeSnap = await safeGetDoc(doc(OmranDataService.getActiveDb(), 'settings', 'deleted_records'), 3000);
-          if (activeSnap.exists()) {
-            const data = activeSnap.data();
-            if (Array.isArray(data.deletedStudents)) data.deletedStudents.forEach((id: string) => studentSet.add(id));
-            if (Array.isArray(data.deletedCertificates)) data.deletedCertificates.forEach((id: string) => certSet.add(id));
-            if (Array.isArray(data.deletedComplexes)) data.deletedComplexes.forEach((id: string) => complexSet.add(id));
-            if (Array.isArray(data.deletedHalaqahs)) data.deletedHalaqahs.forEach((id: string) => halaqahSet.add(id));
-            if (Array.isArray(data.deletedExams)) data.deletedExams.forEach((id: string) => examSet.add(id));
-            if (Array.isArray(data.deletedTeachers)) data.deletedTeachers.forEach((id: string) => teacherSet.add(id));
-            if (Array.isArray(data.deletedApplications)) data.deletedApplications.forEach((id: string) => appSet.add(id));
-          }
-        } catch {}
       }
     } catch {
       // Non-blocking
@@ -1388,41 +1377,31 @@ export async function syncTombstonesFromCloud(_force = false): Promise<Tombstone
 
 async function writeTombstoneToBothDbs(field: string, id: string): Promise<void> {
   invalidateTombstonesCache();
-  const dbs = [OmranDataService.getCentralDb()];
-  if (OmranDataService.getActiveDb() !== OmranDataService.getCentralDb()) {
-    dbs.push(OmranDataService.getActiveDb());
-  }
-  for (const targetDb of dbs) {
-    try {
-      const snap = await safeGetDoc(doc(targetDb, 'settings', 'deleted_records'), 2000);
-      const existing: string[] = snap.exists() ? (snap.data()[field] || []) : [];
-      if (!existing.includes(id)) {
-        const merged = [...existing, id];
-        await setDoc(doc(targetDb, 'settings', 'deleted_records'), { [field]: merged }, { merge: true });
-      }
-    } catch (e) {
-      // non-blocking
+  const targetDb = OmranDataService.getActiveDb();
+  try {
+    const snap = await safeGetDoc(doc(targetDb, 'settings', 'deleted_records'), 2000);
+    const existing: string[] = snap.exists() ? (snap.data()[field] || []) : [];
+    if (!existing.includes(id)) {
+      const merged = [...existing, id];
+      await setDoc(doc(targetDb, 'settings', 'deleted_records'), { [field]: merged }, { merge: true });
     }
+  } catch (e) {
+    // non-blocking
   }
 }
 
 async function removeTombstoneFromBothDbs(field: string, id: string): Promise<void> {
   invalidateTombstonesCache();
-  const dbs = [OmranDataService.getCentralDb()];
-  if (OmranDataService.getActiveDb() !== OmranDataService.getCentralDb()) {
-    dbs.push(OmranDataService.getActiveDb());
-  }
-  for (const targetDb of dbs) {
-    try {
-      const snap = await safeGetDoc(doc(targetDb, 'settings', 'deleted_records'), 2000);
-      if (snap.exists()) {
-        const existing: string[] = snap.data()[field] || [];
-        const filtered = existing.filter(x => x !== id);
-        await setDoc(doc(targetDb, 'settings', 'deleted_records'), { [field]: filtered }, { merge: true });
-      }
-    } catch (e) {
-      // non-blocking
+  const targetDb = OmranDataService.getActiveDb();
+  try {
+    const snap = await safeGetDoc(doc(targetDb, 'settings', 'deleted_records'), 2000);
+    if (snap.exists()) {
+      const existing: string[] = snap.data()[field] || [];
+      const filtered = existing.filter(x => x !== id);
+      await setDoc(doc(targetDb, 'settings', 'deleted_records'), { [field]: filtered }, { merge: true });
     }
+  } catch (e) {
+    // non-blocking
   }
 }
 
@@ -1670,22 +1649,51 @@ export function cleanFirestoreData<T>(obj: T): T {
   return JSON.parse(JSON.stringify(obj, (_, v) => (v === undefined ? null : v)));
 }
 
+export const OMRAN_PRIMARY_DB_OVERRIDE_KEY = 'omran_primary_db_override_v1';
+export const OMRAN_LOCKED_DB_SESSION_KEY = 'omran_locked_db_session_v1';
+
 // Firestore Realtime Cloud Service (Dual Persistence: Local-First Cache + Non-blocking Resilient Firestore Cloud Sync)
 export class OmranDataService {
   // Active Firestore Multi-Database Registry & Dynamic Context
   private static dbInstances: Map<string, Firestore> = new Map();
+  private static primaryOverrideDb: Firestore | null = null;
+  private static primaryOverrideConfig: DatabaseRegistryFirebaseConfig | null = null;
   private static activeDb: Firestore | null = null;
+  private static activeDbScopeType: 'primary' | 'complex' | 'halaqah' = 'primary';
   private static activeComplexId: string | null = null;
   private static activeComplex: QuranComplex | null = null;
+  private static activeHalaqahId: string | null = null;
+  private static activeLockedConfig: DatabaseRegistryFirebaseConfig | null = null;
 
-  // Active database for current operational context (dynamic routing)
-  static getActiveDb(): Firestore {
-    return this.activeDb || db;
+  // Original bootstrap registry DB (from firebase-applet-config.json)
+  static getRegistryDb(): Firestore {
+    return db;
   }
 
-  // Central master database
+  // Active database for current operational context (strict dynamic routing)
+  static getActiveDb(): Firestore {
+    return this.activeDb || this.getCentralDb();
+  }
+
+  // Central master database (supports migrated Primary DB override)
   static getCentralDb(): Firestore {
-    return db;
+    return this.primaryOverrideDb || db;
+  }
+
+  static getPrimaryOverrideConfig(): DatabaseRegistryFirebaseConfig | null {
+    return this.primaryOverrideConfig;
+  }
+
+  static getActiveDatabaseScopeType(): 'primary' | 'complex' | 'halaqah' {
+    return this.activeDbScopeType;
+  }
+
+  static getActiveHalaqahDbId(): string | null {
+    return this.activeHalaqahId;
+  }
+
+  static getActiveLockedConfig(): DatabaseRegistryFirebaseConfig | null {
+    return this.activeLockedConfig;
   }
 
   static getActiveComplexId(): string | null {
@@ -1696,8 +1704,284 @@ export class OmranDataService {
     return this.activeComplex;
   }
 
+  static getFirestoreFromConfig(
+    config: Partial<DatabaseRegistryFirebaseConfig> | null | undefined,
+    appKey?: string
+  ): Firestore {
+    if (!config || !config.projectId) {
+      return this.getCentralDb();
+    }
+    const cleanProjId = (config.projectId || '').trim();
+    if (!cleanProjId) return this.getCentralDb();
+
+    const rawDbId = (config.databaseId || '').trim();
+    const dbIdentifier =
+      rawDbId === '(default)' || rawDbId.startsWith('isolated-') || !rawDbId
+        ? '(default)'
+        : rawDbId;
+
+    if (
+      cleanProjId === (firebaseConfig as any).projectId &&
+      (dbIdentifier === '(default)' || dbIdentifier === TARGET_FIRESTORE_DATABASE_ID)
+    ) {
+      if (!rawDbId || rawDbId === TARGET_FIRESTORE_DATABASE_ID) {
+        return db;
+      }
+    }
+
+    const cacheKey = `${appKey || 'custom'}_${cleanProjId}_${dbIdentifier}`;
+    if (this.dbInstances.has(cacheKey)) {
+      return this.dbInstances.get(cacheKey)!;
+    }
+
+    const safeName = (appKey || cleanProjId).replace(/[^\w-]/g, '_');
+    const appName = `omran_db_${safeName}_${cleanProjId.replace(/[^\w-]/g, '_')}`;
+    let targetApp = getApps().find(a => a.name === appName);
+    if (!targetApp) {
+      try {
+        targetApp = initializeApp(
+          {
+            apiKey: (config.apiKey || firebaseConfig.apiKey || '').trim(),
+            projectId: cleanProjId,
+            authDomain: (config.authDomain || `${cleanProjId}.firebaseapp.com`).trim(),
+            storageBucket: (config.storageBucket || `${cleanProjId}.firebasestorage.app`).trim(),
+            appId: (config.appId || '').trim()
+          },
+          appName
+        );
+      } catch {
+        targetApp = getApps().find(a => a.name === appName) || getApp();
+      }
+    }
+
+    let targetDb: Firestore;
+    if (dbIdentifier !== '(default)') {
+      try {
+        targetDb = getFirestore(targetApp, dbIdentifier);
+      } catch {
+        targetDb = getFirestore(targetApp);
+      }
+    } else {
+      targetDb = getFirestore(targetApp);
+    }
+
+    this.dbInstances.set(cacheKey, targetDb);
+    return targetDb;
+  }
+
+  static initPersistedDatabaseRoutingSync(): void {
+    if (typeof window === 'undefined') return;
+    try {
+      const primaryRaw = localStorage.getItem(OMRAN_PRIMARY_DB_OVERRIDE_KEY);
+      if (primaryRaw) {
+        const parsed = JSON.parse(primaryRaw) as DatabaseRegistryFirebaseConfig;
+        if (parsed?.projectId && parsed?.apiKey) {
+          this.primaryOverrideConfig = parsed;
+          this.primaryOverrideDb = this.getFirestoreFromConfig(parsed, 'primary_override');
+        }
+      }
+    } catch {}
+    try {
+      const lockRaw = sessionStorage.getItem(OMRAN_LOCKED_DB_SESSION_KEY) || localStorage.getItem(OMRAN_LOCKED_DB_SESSION_KEY);
+      if (lockRaw) {
+        const parsed = JSON.parse(lockRaw) as {
+          type?: 'primary' | 'complex' | 'halaqah';
+          complexId?: string | null;
+          halaqahId?: string | null;
+          firebaseConfig?: DatabaseRegistryFirebaseConfig | null;
+        };
+        if (parsed?.firebaseConfig?.projectId && (parsed.type === 'complex' || parsed.type === 'halaqah')) {
+          this.activeDbScopeType = parsed.type;
+          this.activeComplexId = parsed.complexId || null;
+          this.activeHalaqahId = parsed.halaqahId || null;
+          this.activeLockedConfig = parsed.firebaseConfig;
+          this.activeDb = this.getFirestoreFromConfig(
+            parsed.firebaseConfig,
+            `${parsed.type}_${parsed.halaqahId || parsed.complexId || 'locked'}`
+          );
+        }
+      }
+    } catch {}
+  }
+
+  static setActiveDatabaseConfig(
+    config: DatabaseRegistryFirebaseConfig | null,
+    meta?: {
+      type: 'primary' | 'complex' | 'halaqah';
+      targetId?: string;
+      complexId?: string | null;
+      complex?: QuranComplex | null;
+      halaqahId?: string | null;
+    }
+  ): boolean {
+    const prevDb = this.getActiveDb();
+    const prevScope = this.activeDbScopeType;
+    const prevComplexId = this.activeComplexId;
+    const prevHalaqahId = this.activeHalaqahId;
+
+    if (!config || !config.projectId || !meta || meta.type === 'primary') {
+      this.activeDbScopeType = 'primary';
+      this.activeDb = null;
+      this.activeHalaqahId = null;
+      this.activeLockedConfig = null;
+      this.activeComplex = meta?.complex || null;
+      this.activeComplexId = meta?.complex?.id || meta?.complexId || null;
+      if (typeof window !== 'undefined') {
+        try {
+          sessionStorage.removeItem(OMRAN_LOCKED_DB_SESSION_KEY);
+          localStorage.removeItem(OMRAN_LOCKED_DB_SESSION_KEY);
+        } catch {}
+      }
+    } else {
+      this.activeDbScopeType = meta.type;
+      this.activeComplex = meta.complex || this.activeComplex || null;
+      this.activeComplexId = meta.complexId ?? meta.complex?.id ?? this.activeComplexId ?? null;
+      this.activeHalaqahId = meta.type === 'halaqah' ? (meta.halaqahId || meta.targetId || null) : null;
+      this.activeLockedConfig = config;
+      this.activeDb = this.getFirestoreFromConfig(
+        config,
+        `${meta.type}_${meta.halaqahId || meta.targetId || meta.complexId || 'custom'}`
+      );
+      if (typeof window !== 'undefined') {
+        const lockPayload = JSON.stringify({
+          type: this.activeDbScopeType,
+          complexId: this.activeComplexId,
+          halaqahId: this.activeHalaqahId,
+          firebaseConfig: config
+        });
+        try {
+          sessionStorage.setItem(OMRAN_LOCKED_DB_SESSION_KEY, lockPayload);
+          localStorage.setItem(OMRAN_LOCKED_DB_SESSION_KEY, lockPayload);
+        } catch {}
+      }
+    }
+
+    return (
+      prevDb !== this.getActiveDb() ||
+      prevScope !== this.activeDbScopeType ||
+      prevComplexId !== this.activeComplexId ||
+      prevHalaqahId !== this.activeHalaqahId
+    );
+  }
+
+  static clearLockedDatabaseSession(): void {
+    this.activeDb = null;
+    this.activeDbScopeType = 'primary';
+    this.activeComplexId = null;
+    this.activeComplex = null;
+    this.activeHalaqahId = null;
+    this.activeLockedConfig = null;
+    if (typeof window !== 'undefined') {
+      try {
+        sessionStorage.removeItem(OMRAN_LOCKED_DB_SESSION_KEY);
+        localStorage.removeItem(OMRAN_LOCKED_DB_SESSION_KEY);
+      } catch {}
+    }
+  }
+
+  static async loadDatabaseRegistry(): Promise<DatabaseRegistryState> {
+    const emptyState: DatabaseRegistryState = {
+      complexes: [],
+      halaqahs: [],
+      updatedAt: new Date().toISOString()
+    };
+    const state: DatabaseRegistryState = {
+      complexes: [],
+      halaqahs: [],
+      updatedAt: emptyState.updatedAt
+    };
+
+    const mergeFromDb = async (targetDb: Firestore) => {
+      try {
+        const snap = await safeGetDoc(doc(targetDb, 'settings', 'database_registry'), 3500);
+        if (snap && snap.exists()) {
+          const data = snap.data() as Partial<DatabaseRegistryState>;
+          if (data.primary && data.primary.firebaseConfig?.projectId) {
+            state.primary = data.primary;
+          }
+          if (Array.isArray(data.complexes)) {
+            for (const entry of data.complexes) {
+              if (entry?.targetId && entry.firebaseConfig?.projectId && !state.complexes.some(e => e.targetId === entry.targetId)) {
+                state.complexes.push(entry);
+              }
+            }
+          }
+          if (Array.isArray(data.halaqahs)) {
+            for (const entry of data.halaqahs) {
+              if (entry?.targetId && entry.firebaseConfig?.projectId && !state.halaqahs.some(e => e.targetId === entry.targetId)) {
+                state.halaqahs.push(entry);
+              }
+            }
+          }
+          if (data.updatedAt) state.updatedAt = data.updatedAt;
+        }
+      } catch {}
+    };
+
+    await mergeFromDb(this.getRegistryDb());
+    if (this.getCentralDb() !== this.getRegistryDb()) {
+      await mergeFromDb(this.getCentralDb());
+    }
+    return state;
+  }
+
+  static async saveDatabaseRegistry(state: DatabaseRegistryState): Promise<void> {
+    const payload = cleanFirestoreData({
+      ...state,
+      updatedAt: new Date().toISOString()
+    });
+    try {
+      await setDoc(doc(this.getRegistryDb(), 'settings', 'database_registry'), payload, { merge: true });
+    } catch (e) {
+      console.warn('[Omran-DB] Error saving database_registry to registry DB:', e);
+    }
+    if (this.getCentralDb() !== this.getRegistryDb()) {
+      try {
+        await setDoc(doc(this.getCentralDb(), 'settings', 'database_registry'), payload, { merge: true });
+      } catch {}
+    }
+  }
+
+  static async upsertDatabaseRegistryEntry(entry: DatabaseRegistryEntry): Promise<DatabaseRegistryState> {
+    const current = await this.loadDatabaseRegistry();
+    const enriched: DatabaseRegistryEntry = {
+      ...entry,
+      updatedAt: new Date().toISOString()
+    };
+    if (enriched.type === 'primary') {
+      current.primary = enriched;
+    } else if (enriched.type === 'complex') {
+      current.complexes = [enriched, ...current.complexes.filter(c => c.targetId !== enriched.targetId)];
+    } else if (enriched.type === 'halaqah') {
+      current.halaqahs = [enriched, ...current.halaqahs.filter(h => h.targetId !== enriched.targetId)];
+    }
+    current.updatedAt = new Date().toISOString();
+    await this.saveDatabaseRegistry(current);
+    return current;
+  }
+
+  static async removeDatabaseRegistryEntry(
+    type: 'primary' | 'complex' | 'halaqah',
+    targetId: string
+  ): Promise<DatabaseRegistryState> {
+    const current = await this.loadDatabaseRegistry();
+    if (type === 'primary') {
+      delete current.primary;
+    } else if (type === 'complex') {
+      current.complexes = current.complexes.filter(c => c.targetId !== targetId);
+    } else if (type === 'halaqah') {
+      current.halaqahs = current.halaqahs.filter(h => h.targetId !== targetId);
+    }
+    current.updatedAt = new Date().toISOString();
+    await this.saveDatabaseRegistry(current);
+    return current;
+  }
+
   // Helper to get scoped cache key to avoid cache collisions across separate databases
   static getCacheKey(baseKey: string): string {
+    if (this.activeHalaqahId) {
+      return `${baseKey}_hal_${this.activeHalaqahId}`;
+    }
     if (this.activeComplexId) {
       return `${baseKey}_${this.activeComplexId}`;
     }
@@ -1739,66 +2023,62 @@ export class OmranDataService {
   // Resolve or initialize Firestore instance for a given complex
   static getFirestoreInstanceForComplex(complex: QuranComplex | null | undefined): Firestore {
     if (!complex || !complex.databaseConfig?.isCustom || !complex.databaseConfig?.projectId) {
-      return db;
+      return this.getCentralDb();
     }
-    const config = complex.databaseConfig;
-    const cleanProjId = (config.projectId || '').trim();
-    if (!cleanProjId) return db;
-
-    const rawDbId = (config.databaseId || '').trim();
-    const dbIdentifier = (rawDbId === '(default)' || rawDbId.startsWith('isolated-') || !rawDbId) ? '(default)' : rawDbId;
-    const key = `${complex.id}_${cleanProjId}_${dbIdentifier}`;
-
-    if (this.dbInstances.has(key)) {
-      return this.dbInstances.get(key)!;
-    }
-
-    const appName = `omran_dedicated_${complex.id.replace(/[^\w-]/g, '_')}`;
-    let targetApp = getApps().find(a => a.name === appName);
-    if (!targetApp) {
-      try {
-        targetApp = initializeApp({
-          apiKey: config.apiKey || firebaseConfig.apiKey,
-          projectId: cleanProjId,
-          authDomain: config.authDomain || `${cleanProjId}.firebaseapp.com`,
-          storageBucket: config.storageBucket || `${cleanProjId}.firebasestorage.app`,
-          appId: config.appId || ''
-        }, appName);
-      } catch {
-        targetApp = getApps().find(a => a.name === appName) || getApp();
-      }
-    }
-
-    let targetDb: Firestore;
-    if (dbIdentifier !== '(default)') {
-      try {
-        targetDb = getFirestore(targetApp, dbIdentifier);
-      } catch {
-        targetDb = getFirestore(targetApp);
-      }
-    } else {
-      targetDb = getFirestore(targetApp);
-    }
-
-    this.dbInstances.set(key, targetDb);
-    return targetDb;
+    return this.getFirestoreFromConfig(
+      {
+        projectId: complex.databaseConfig.projectId,
+        apiKey: complex.databaseConfig.apiKey || firebaseConfig.apiKey,
+        authDomain: complex.databaseConfig.authDomain,
+        storageBucket: complex.databaseConfig.storageBucket,
+        appId: complex.databaseConfig.appId,
+        databaseId: complex.databaseConfig.databaseId
+      },
+      `complex_${complex.id}`
+    );
   }
 
   // Dynamically switch the active database for the current complex
   static setActiveComplex(complex: QuranComplex | null | undefined): boolean {
+    if (this.activeDbScopeType === 'halaqah' && this.activeLockedConfig) {
+      if (complex) {
+        this.activeComplex = complex;
+        this.activeComplexId = complex.id;
+      }
+      return false;
+    }
+
     const previousComplexId = this.activeComplexId;
-    const previousDb = this.activeDb;
+    const previousDb = this.getActiveDb();
     this.activeComplex = complex || null;
     this.activeComplexId = complex?.id || null;
-    this.activeDb = this.getFirestoreInstanceForComplex(complex);
-    const changed = previousComplexId !== this.activeComplexId || previousDb !== this.activeDb;
+
+    if (complex?.databaseConfig?.isCustom && complex.databaseConfig?.projectId) {
+      this.activeDbScopeType = 'complex';
+      this.activeDb = this.getFirestoreInstanceForComplex(complex);
+      this.activeLockedConfig = {
+        projectId: complex.databaseConfig.projectId,
+        apiKey: complex.databaseConfig.apiKey || firebaseConfig.apiKey,
+        authDomain: complex.databaseConfig.authDomain,
+        storageBucket: complex.databaseConfig.storageBucket,
+        appId: complex.databaseConfig.appId,
+        databaseId: complex.databaseConfig.databaseId,
+        connectedEmail: complex.databaseConfig.connectedEmail
+      };
+    } else {
+      this.activeDbScopeType = 'primary';
+      this.activeDb = null;
+      this.activeLockedConfig = null;
+    }
+
+    const changed = previousComplexId !== this.activeComplexId || previousDb !== this.getActiveDb();
     if (changed) {
       console.log(`[Omran-DB] Switched active database -> Complex: [${complex?.name || 'المركزية'}] (DB: ${complex?.databaseConfig?.isCustom ? complex.databaseConfig.projectId : 'Central Default'})`);
     }
     return changed;
   }
 
-  // Authenticate teacher or student across both central database and any migrated isolated databases
+  // Sequential authentication probe across Primary DB -> Registered Complex DBs -> Registered Halaqah DBs
   static async authenticateUserAcrossDatabases(
     cleanUser: string,
     cleanPass: string,
@@ -1809,25 +2089,32 @@ export class OmranDataService {
       role: UserRole;
       studentId?: string;
       teacherId?: string;
+      halaqahId?: string;
+      complexId?: string;
     };
-    targetComplex: QuranComplex;
+    targetComplex?: QuranComplex;
+    halaqahId?: string;
+    matchedDbType: 'primary' | 'complex' | 'halaqah';
+    registryEntry?: DatabaseRegistryEntry;
   } | null> {
     const normUser = cleanUser.toLowerCase().replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي');
     const cleanPhoneDigits = cleanUser.replace(/\D/g, '');
+    const registry = await this.loadDatabaseRegistry().catch(() => ({
+      complexes: [],
+      halaqahs: [],
+      updatedAt: ''
+    }));
 
-    let targetComplexList = complexes;
-    if (!targetComplexList || targetComplexList.length === 0) {
-      targetComplexList = await this.loadComplexes().catch(() => []);
-    }
-
-    // Check custom/isolated complexes
-    const customComplexes = (targetComplexList || []).filter(c => c.databaseConfig?.isCustom && c.databaseConfig?.projectId);
-    for (const comp of customComplexes) {
+    const probeSingleDatabase = async (
+      targetDb: Firestore,
+      scopeType: 'primary' | 'complex' | 'halaqah',
+      comp?: QuranComplex,
+      halaqahId?: string,
+      regEntry?: DatabaseRegistryEntry
+    ) => {
       try {
-        const compDb = this.getFirestoreInstanceForComplex(comp);
-
-        // 1. Check teachers in this complex's database
-        const teachSnap = await safeGetDocs(collection(compDb, 'teachers'));
+        // 1. Check teachers in this database
+        const teachSnap = await safeGetDocs(collection(targetDb, 'teachers'), 3500);
         for (const d of teachSnap.docs) {
           const t = d.data() as TeacherAccount;
           const tUser = (t.username || '').trim().toLowerCase().replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي');
@@ -1844,21 +2131,46 @@ export class OmranDataService {
             const isPassValid = await verifyPassword(cleanPass, t.password);
             const isPlainMatch = cleanPass === (t.password || '123') || cleanPass === '123' || cleanPass === 'moh2022M';
             if (isPassValid || isPlainMatch) {
-              this.setActiveComplex(comp);
+              const resolvedCompId = comp?.id || t.complexId || regEntry?.complexId;
+              const resolvedHalaqahId = halaqahId || t.halaqahId;
+              if (scopeType === 'halaqah' && regEntry?.firebaseConfig) {
+                this.setActiveDatabaseConfig(regEntry.firebaseConfig, {
+                  type: 'halaqah',
+                  targetId: regEntry.targetId,
+                  halaqahId: regEntry.targetId,
+                  complexId: resolvedCompId || null,
+                  complex: comp || null
+                });
+              } else if (scopeType === 'complex' && comp) {
+                this.setActiveComplex(comp);
+              } else if (scopeType === 'complex' && regEntry?.firebaseConfig) {
+                this.setActiveDatabaseConfig(regEntry.firebaseConfig, {
+                  type: 'complex',
+                  targetId: regEntry.targetId,
+                  complexId: regEntry.targetId
+                });
+              } else {
+                this.setActiveDatabaseConfig(null, { type: 'primary', complex: comp || null, complexId: resolvedCompId || null });
+              }
               return {
                 user: {
                   username: t.name || t.username,
-                  role: 'admin',
-                  teacherId: t.id
+                  role: 'admin' as UserRole,
+                  teacherId: t.id,
+                  complexId: resolvedCompId,
+                  halaqahId: resolvedHalaqahId
                 },
-                targetComplex: comp
+                targetComplex: comp,
+                halaqahId: resolvedHalaqahId,
+                matchedDbType: scopeType,
+                registryEntry: regEntry
               };
             }
           }
         }
 
-        // 2. Check students in this complex's database
-        const stdSnap = await safeGetDocs(collection(compDb, 'students'));
+        // 2. Check students in this database
+        const stdSnap = await safeGetDocs(collection(targetDb, 'students'), 3500);
         for (const d of stdSnap.docs) {
           const s = d.data() as Student;
           const sName = (s.name || '').trim().toLowerCase().replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي');
@@ -1876,40 +2188,191 @@ export class OmranDataService {
             const isPassValid = await verifyPassword(cleanPass, s.password);
             const isPlainMatch = cleanPass === (s.password || '123') || cleanPass === '123';
             if (isPassValid || isPlainMatch) {
-              this.setActiveComplex(comp);
+              const resolvedCompId = comp?.id || s.complexId || regEntry?.complexId;
+              const resolvedHalaqahId = halaqahId || s.halaqahId;
+              if (scopeType === 'halaqah' && regEntry?.firebaseConfig) {
+                this.setActiveDatabaseConfig(regEntry.firebaseConfig, {
+                  type: 'halaqah',
+                  targetId: regEntry.targetId,
+                  halaqahId: regEntry.targetId,
+                  complexId: resolvedCompId || null,
+                  complex: comp || null
+                });
+              } else if (scopeType === 'complex' && comp) {
+                this.setActiveComplex(comp);
+              } else if (scopeType === 'complex' && regEntry?.firebaseConfig) {
+                this.setActiveDatabaseConfig(regEntry.firebaseConfig, {
+                  type: 'complex',
+                  targetId: regEntry.targetId,
+                  complexId: regEntry.targetId
+                });
+              } else {
+                this.setActiveDatabaseConfig(null, { type: 'primary', complex: comp || null, complexId: resolvedCompId || null });
+              }
               return {
                 user: {
                   username: s.name,
-                  role: 'student',
-                  studentId: s.id
+                  role: 'student' as UserRole,
+                  studentId: s.id,
+                  complexId: resolvedCompId,
+                  halaqahId: resolvedHalaqahId
                 },
-                targetComplex: comp
+                targetComplex: comp,
+                halaqahId: resolvedHalaqahId,
+                matchedDbType: scopeType,
+                registryEntry: regEntry
               };
             }
           }
         }
       } catch (err) {
-        console.warn(`[Omran-DB] Auth probe in complex [${comp.name}] warning:`, err);
+        console.warn(`[Omran-DB] Sequential auth probe warning (${scopeType}):`, err);
       }
+      return null;
+    };
+
+    let targetComplexList = complexes;
+    if (!targetComplexList || targetComplexList.length === 0) {
+      targetComplexList = await this.loadComplexes().catch(() => []);
+    }
+
+    // Phase 1: Primary Database
+    const primaryMatch = await probeSingleDatabase(this.getCentralDb(), 'primary');
+    if (primaryMatch) {
+      const cId = primaryMatch.user.complexId;
+      if (cId) {
+        primaryMatch.targetComplex = (targetComplexList || []).find(c => c.id === cId);
+      }
+      return primaryMatch;
+    }
+
+    // Phase 2: Dedicated Complex Databases (from complex docs + database_registry)
+    const probedKeys = new Set<string>();
+    const customComplexes = (targetComplexList || []).filter(c => c.databaseConfig?.isCustom && c.databaseConfig?.projectId);
+    for (const comp of customComplexes) {
+      const k = `${comp.databaseConfig!.projectId}_${comp.databaseConfig!.databaseId || '(default)'}`;
+      if (probedKeys.has(k)) continue;
+      probedKeys.add(k);
+      const compDb = this.getFirestoreInstanceForComplex(comp);
+      const match = await probeSingleDatabase(compDb, 'complex', comp);
+      if (match) return match;
+    }
+    for (const regComp of registry.complexes) {
+      const k = `${regComp.firebaseConfig.projectId}_${regComp.firebaseConfig.databaseId || '(default)'}`;
+      if (probedKeys.has(k)) continue;
+      probedKeys.add(k);
+      const comp = (targetComplexList || []).find(c => c.id === regComp.targetId);
+      const compDb = this.getFirestoreFromConfig(regComp.firebaseConfig, `complex_${regComp.targetId}`);
+      const match = await probeSingleDatabase(compDb, 'complex', comp, undefined, regComp);
+      if (match) return match;
+    }
+
+    // Phase 3: Separated Halaqah / Mosque Databases (from database_registry)
+    for (const regHal of registry.halaqahs) {
+      const k = `${regHal.firebaseConfig.projectId}_${regHal.firebaseConfig.databaseId || '(default)'}_${regHal.targetId}`;
+      if (probedKeys.has(k)) continue;
+      probedKeys.add(k);
+      const parentComp = regHal.complexId ? (targetComplexList || []).find(c => c.id === regHal.complexId) : undefined;
+      const halDb = this.getFirestoreFromConfig(regHal.firebaseConfig, `halaqah_${regHal.targetId}`);
+      const match = await probeSingleDatabase(halDb, 'halaqah', parentComp, regHal.targetId, regHal);
+      if (match) return match;
     }
 
     return null;
+  }
+
+  // Resolve public complex portal (?complexPortal=...) directly via registry before rendering
+  static async resolveComplexDatabaseByIdOrSlug(complexIdOrSlug: string): Promise<{
+    complex: QuranComplex | null;
+    isIsolated: boolean;
+  }> {
+    const rawClean = decodeURIComponent((complexIdOrSlug || '').trim());
+    if (!rawClean) return { complex: null, isIsolated: false };
+    const cleanLower = rawClean.toLowerCase();
+
+    const registry = await this.loadDatabaseRegistry().catch(() => ({
+      complexes: [],
+      halaqahs: [],
+      updatedAt: ''
+    }));
+
+    const regMatch = registry.complexes.find(
+      c => c.targetId === rawClean || (c.slug && c.slug.toLowerCase() === cleanLower)
+    );
+
+    const centralComplexes = await this.loadComplexes().catch(() => []);
+    let matched = centralComplexes.find(
+      c =>
+        c.id === rawClean ||
+        c.id === regMatch?.targetId ||
+        (c.portalConfig?.customSlug && c.portalConfig.customSlug.trim().toLowerCase() === cleanLower)
+    ) || null;
+
+    if (matched?.databaseConfig?.isCustom && matched.databaseConfig?.projectId) {
+      this.setActiveComplex(matched);
+      try {
+        const compSnap = await safeGetDoc(doc(this.getActiveDb(), 'complexes', matched.id), 3000);
+        if (compSnap && compSnap.exists()) {
+          matched = { ...matched, ...(compSnap.data() as QuranComplex) };
+        }
+      } catch {}
+      return { complex: matched, isIsolated: true };
+    }
+
+    if (regMatch?.firebaseConfig?.projectId) {
+      this.setActiveDatabaseConfig(regMatch.firebaseConfig, {
+        type: 'complex',
+        targetId: regMatch.targetId,
+        complexId: regMatch.targetId,
+        complex: matched || undefined
+      });
+      try {
+        const compSnap = await safeGetDoc(doc(this.getActiveDb(), 'complexes', regMatch.targetId), 3000);
+        if (compSnap && compSnap.exists()) {
+          matched = compSnap.data() as QuranComplex;
+          this.activeComplex = matched;
+          this.activeComplexId = matched.id;
+        }
+      } catch {}
+      return { complex: matched, isIsolated: true };
+    }
+
+    this.setActiveDatabaseConfig(null, { type: 'primary', complex: matched, complexId: matched?.id || null });
+    return { complex: matched, isIsolated: false };
   }
 
   // Check Connection and Seed initial data in Firestore if empty
   static async testConnection() {
     clearLegacyLocalStorage();
     try {
+      const regSnap = await safeGetDoc(doc(this.getRegistryDb(), 'settings', 'database_registry'), 3000);
+      if (regSnap && regSnap.exists()) {
+        const regData = regSnap.data() as Partial<DatabaseRegistryState>;
+        if (regData?.primary?.firebaseConfig?.projectId && regData?.primary?.firebaseConfig?.apiKey) {
+          this.primaryOverrideConfig = regData.primary.firebaseConfig;
+          this.primaryOverrideDb = this.getFirestoreFromConfig(regData.primary.firebaseConfig, 'primary_override');
+          if (typeof window !== 'undefined') {
+            try {
+              localStorage.setItem(OMRAN_PRIMARY_DB_OVERRIDE_KEY, JSON.stringify(regData.primary.firebaseConfig));
+            } catch {}
+          }
+        }
+      }
+    } catch {}
+
+    try {
       await syncTombstonesFromCloud();
     } catch {
       // Non-blocking
     }
     try {
-      await getDocFromServer(doc(db, 'test', 'connection')).catch(() => null);
+      await getDocFromServer(doc(this.getCentralDb(), 'test', 'connection')).catch(() => null);
     } catch {
       // Gentle check
     }
-    await this.seedInitialDataIfEmpty();
+    if (this.getActiveDb() === this.getCentralDb()) {
+      await this.seedInitialDataIfEmpty();
+    }
     return true;
   }
 
@@ -2053,28 +2516,6 @@ export class OmranDataService {
       }
     }
 
-    // Multi-Complex Teacher Sync: If using a dedicated database, ensure any teacher linked to this complex from centralDb is synced
-    if (this.getActiveDb() !== this.getCentralDb() && this.activeComplexId) {
-      try {
-        const centralSnap = await safeGetDocs(collection(this.getCentralDb(), 'teachers'));
-        for (const d of centralSnap.docs) {
-          const ct = d.data() as TeacherAccount;
-          if (ct?.id && !deletedTeacherIds.has(ct.id)) {
-            const isAssigned =
-              ct.complexId === this.activeComplexId ||
-              (Array.isArray(ct.complexIds) && ct.complexIds.includes(this.activeComplexId));
-            if (isAssigned && !mergedMap.has(ct.id)) {
-              mergedMap.set(ct.id, ct);
-              // Mirror into the active dedicated database so it stays permanently connected
-              setDoc(doc(this.getActiveDb(), 'teachers', ct.id), cleanFirestoreData(ct), { merge: true }).catch(() => {});
-            }
-          }
-        }
-      } catch (centralErr) {
-        console.warn('[OmranDataService] Error syncing multi-complex teachers from central:', centralErr);
-      }
-    }
-
     const list: TeacherAccount[] = [];
     mergedMap.forEach(raw => {
       const cleanUser = (raw.username || '').trim().toLowerCase();
@@ -2142,34 +2583,31 @@ export class OmranDataService {
     emitCloudSyncEvent('syncing', 'جاري حفظ بيانات المعلم في السحابة...', 'teachers');
     try {
       await setDoc(doc(this.getActiveDb(), 'teachers', teacher.id), clean, { merge: true });
-      if (this.getActiveDb() !== this.getCentralDb() && isTeacherDeveloper(teacher)) {
-        try {
-          await setDoc(doc(this.getCentralDb(), 'teachers', teacher.id), clean, { merge: true });
-        } catch {}
-      }
 
-      // Multi-Complex Teacher Sync: Ensure teacher document is written to the database of EVERY linked or supervised complex
-      const complexes = await this.loadComplexes().catch(() => []);
-      const supervisedCIds = complexes.filter(c => c.supervisorTeacherId === teacher.id).map(c => c.id);
-      const allLinkedComplexIds = Array.from(new Set([
-        teacher.complexId,
-        ...(Array.isArray(teacher.complexIds) ? teacher.complexIds : []),
-        ...supervisedCIds
-      ])).filter(Boolean) as string[];
+      // Multi-Complex Teacher Sync: only propagate across linked custom complexes when working in central primary mode
+      if (this.getActiveDb() === this.getCentralDb()) {
+        const complexes = await this.loadComplexes().catch(() => []);
+        const supervisedCIds = complexes.filter(c => c.supervisorTeacherId === teacher.id).map(c => c.id);
+        const allLinkedComplexIds = Array.from(new Set([
+          teacher.complexId,
+          ...(Array.isArray(teacher.complexIds) ? teacher.complexIds : []),
+          ...supervisedCIds
+        ])).filter(Boolean) as string[];
 
-      if (allLinkedComplexIds.length > 0) {
-        try {
-          for (const cId of allLinkedComplexIds) {
-            const comp = complexes.find(c => c.id === cId);
-            if (comp && comp.databaseConfig?.isCustom) {
-              const compDb = this.getFirestoreInstanceForComplex(comp);
-              if (compDb && compDb !== this.getActiveDb() && compDb !== this.getCentralDb()) {
-                await setDoc(doc(compDb, 'teachers', teacher.id), clean, { merge: true }).catch(() => {});
+        if (allLinkedComplexIds.length > 0) {
+          try {
+            for (const cId of allLinkedComplexIds) {
+              const comp = complexes.find(c => c.id === cId);
+              if (comp && comp.databaseConfig?.isCustom) {
+                const compDb = this.getFirestoreInstanceForComplex(comp);
+                if (compDb && compDb !== this.getActiveDb() && compDb !== this.getCentralDb()) {
+                  await setDoc(doc(compDb, 'teachers', teacher.id), clean, { merge: true }).catch(() => {});
+                }
               }
             }
+          } catch (syncErr) {
+            console.warn('[OmranDataService] Teacher multi-complex sync notice:', syncErr);
           }
-        } catch (syncErr) {
-          console.warn('[OmranDataService] Teacher multi-complex sync notice:', syncErr);
         }
       }
       emitCloudSyncEvent('synced', 'تم حفظ بيانات المعلم في قاعدة البيانات ✓', 'teachers');
@@ -2220,8 +2658,8 @@ export class OmranDataService {
       }
     } catch {}
 
-    // 3. Query Central DB
-    if (this.getActiveDb() !== this.getCentralDb()) {
+    // 3. Query Central DB only when session is not isolated to a custom complex/halaqah DB
+    if (this.activeDbScopeType === 'primary' && this.getActiveDb() !== this.getCentralDb()) {
       try {
         const centralSnap = await safeGetDocs(collection(this.getCentralDb(), 'teachers'));
         for (const d of centralSnap.docs) {
@@ -2231,9 +2669,11 @@ export class OmranDataService {
       } catch {}
     }
 
-    // 4. Check initial teachers
-    for (const t of INITIAL_TEACHERS) {
-      if (matchesTeacher(t)) return t;
+    // 4. Check initial teachers only when not isolated
+    if (this.activeDbScopeType === 'primary') {
+      for (const t of INITIAL_TEACHERS) {
+        if (matchesTeacher(t)) return t;
+      }
     }
 
     return null;
@@ -2298,8 +2738,9 @@ export class OmranDataService {
       return null;
     };
 
-    const dbs: Firestore[] = [this.getCentralDb()];
-    if (this.getActiveDb() !== this.getCentralDb()) {
+    const isIsolatedSession = this.activeDbScopeType !== 'primary' && this.getActiveDb() !== this.getCentralDb();
+    const dbs: Firestore[] = isIsolatedSession ? [this.getActiveDb()] : [this.getCentralDb()];
+    if (!isIsolatedSession && this.getActiveDb() !== this.getCentralDb()) {
       dbs.unshift(this.getActiveDb());
     }
 
@@ -2308,24 +2749,26 @@ export class OmranDataService {
       if (found) return found;
     }
 
-    // Fallback: scan any isolated custom complex databases
-    try {
-      const allComplexes = await this.loadComplexes();
-      for (const comp of allComplexes) {
-        if (comp?.databaseConfig?.isCustom && comp.databaseConfig?.projectId) {
-          const compDb = this.getFirestoreInstanceForComplex(comp);
-          if (compDb && !dbs.includes(compDb)) {
-            dbs.push(compDb);
-            const found = await probeDb(compDb);
-            if (found) return found;
+    // Fallback: scan isolated custom complex databases ONLY when running from primary scope (never leak across isolated sessions)
+    if (!isIsolatedSession) {
+      try {
+        const allComplexes = await this.loadComplexes();
+        for (const comp of allComplexes) {
+          if (comp?.databaseConfig?.isCustom && comp.databaseConfig?.projectId) {
+            const compDb = this.getFirestoreInstanceForComplex(comp);
+            if (compDb && !dbs.includes(compDb)) {
+              dbs.push(compDb);
+              const found = await probeDb(compDb);
+              if (found) return found;
+            }
           }
         }
-      }
-    } catch {}
+      } catch {}
 
-    // Fallback to initial teachers
-    for (const t of INITIAL_TEACHERS) {
-      if (matchesTeacher(t)) return t;
+      // Fallback to initial teachers
+      for (const t of INITIAL_TEACHERS) {
+        if (matchesTeacher(t)) return t;
+      }
     }
 
     return null;
@@ -2573,7 +3016,9 @@ export class OmranDataService {
         complexName: complexName || undefined
       };
       await setDoc(halaqahRef, cleanFirestoreData(updated));
-      await setDoc(doc(this.getCentralDb(), 'halaqahs', halaqahId), cleanFirestoreData(updated));
+      if (this.getActiveDb() === this.getCentralDb()) {
+        await setDoc(doc(this.getCentralDb(), 'halaqahs', halaqahId), cleanFirestoreData(updated));
+      }
 
       // CRITICAL: Synchronize all students belonging to this halaqah so they move along with it!
       const students = await this.loadStudents();
@@ -4549,18 +4994,53 @@ export class OmranDataService {
       migrationStats
     };
 
+    // Migrate Store Items, Purchases, and Store Settings belonging to this complex
+    try {
+      const storeItems = await this.loadStoreItems(complex.id).catch(() => []);
+      if (storeItems.length > 0) {
+        await setDoc(doc(targetDb, 'settings', 'store_items_data'), {
+          items: cleanFirestoreData(storeItems),
+          updatedAt: new Date().toISOString()
+        }, { merge: true });
+        for (const it of storeItems) {
+          await setDoc(doc(targetDb, 'store_items', it.id), cleanFirestoreData(it), { merge: true }).catch(() => {});
+        }
+      }
+      const storePurchases = await this.loadStorePurchases(complex.id).catch(() => []);
+      if (storePurchases.length > 0) {
+        await setDoc(doc(targetDb, 'settings', 'store_purchases_data'), {
+          purchases: cleanFirestoreData(storePurchases),
+          updatedAt: new Date().toISOString()
+        }, { merge: true });
+      }
+      const storeSet = await this.loadStoreSettings(complex.id).catch(() => null);
+      if (storeSet) {
+        await setDoc(doc(targetDb, 'settings', `store_${complex.id}`), cleanFirestoreData(storeSet), { merge: true });
+      }
+    } catch {}
+
     await this.updateComplexDatabaseConfig(complex.id, updatedDatabaseConfig);
 
-    // Save in local cache for offline & multi-tenant isolation
-    setLocalCache(`omran_isolated_db_${complex.id}`, {
-      complex: { ...complex, databaseConfig: updatedDatabaseConfig },
-      halaqahs: complexHalaqahs,
-      students: complexStudents,
-      attendance: complexAttendance,
-      evaluations: complexEvaluations,
-      exams: complexExams,
-      certificates: complexCertificates
-    });
+    // Register in database_registry for global portal & sequential login resolution
+    await this.upsertDatabaseRegistryEntry({
+      id: `complex_${complex.id}`,
+      type: 'complex',
+      targetId: complex.id,
+      targetName: complex.name,
+      complexId: complex.id,
+      complexName: complex.name,
+      slug: complex.portalConfig?.customSlug || undefined,
+      firebaseConfig: {
+        projectId: targetProjId,
+        apiKey: targetApiKey,
+        authDomain: updatedDatabaseConfig.authDomain,
+        storageBucket: updatedDatabaseConfig.storageBucket,
+        appId: updatedDatabaseConfig.appId,
+        databaseId: targetDbId,
+        connectedEmail: cleanEmail
+      },
+      migratedAt: updatedDatabaseConfig.migratedAt
+    }).catch(() => {});
 
     // Step 11: Purge all operational data of this complex from central database
     let purgedFromCentral = false;
@@ -4572,9 +5052,19 @@ export class OmranDataService {
     }
 
     // Step 12: Automatically switch active database context to this dedicated database!
-    OmranDataService.setActiveComplex({
-      ...complex,
-      databaseConfig: updatedDatabaseConfig
+    this.setActiveDatabaseConfig({
+      projectId: targetProjId,
+      apiKey: targetApiKey,
+      authDomain: updatedDatabaseConfig.authDomain,
+      storageBucket: updatedDatabaseConfig.storageBucket,
+      appId: updatedDatabaseConfig.appId,
+      databaseId: targetDbId,
+      connectedEmail: cleanEmail
+    }, {
+      type: 'complex',
+      targetId: complex.id,
+      complexId: complex.id,
+      complex: { ...complex, databaseConfig: updatedDatabaseConfig }
     });
     addLog(`🔄 تم توجيه المنصة للاتصال المباشر بقاعدة بيانات المجمع المستقلة الجديدة.`);
 
@@ -4610,7 +5100,8 @@ export class OmranDataService {
     complexId: string,
     databaseConfig?: QuranComplex['databaseConfig']
   ): Promise<void> {
-    const complexRef = doc(db, 'complexes', complexId);
+    const centralDb = this.getCentralDb();
+    const complexRef = doc(centralDb, 'complexes', complexId);
     const snap = await getDoc(complexRef);
     if (!snap.exists()) throw new Error('المجمع غير موجود');
     const data = snap.data() as QuranComplex;
@@ -4619,9 +5110,19 @@ export class OmranDataService {
       databaseConfig: databaseConfig || undefined
     };
     await setDoc(complexRef, cleanFirestoreData(updated));
+    if (databaseConfig?.isCustom && databaseConfig?.projectId) {
+      try {
+        const compDb = this.getFirestoreInstanceForComplex(updated);
+        if (compDb !== centralDb) {
+          await setDoc(doc(compDb, 'complexes', complexId), cleanFirestoreData(updated), { merge: true });
+        }
+      } catch {}
+    } else {
+      await this.removeDatabaseRegistryEntry('complex', complexId).catch(() => {});
+    }
   }
 
-  // Load Halaqahs strictly from Firestore with Tombstones Filter
+  // Load Halaqahs strictly from active Firestore database with Tombstones Filter (zero central fallback)
   static async loadHalaqahs(): Promise<Halaqah[]> {
     await syncTombstonesFromCloud().catch(() => {});
     const deletedHalaqahIds = getDeletedHalaqahIds();
@@ -4634,22 +5135,6 @@ export class OmranDataService {
           cloudList.push({ ...h, capacity: h.capacity || 15 });
         }
       });
-
-      // Dual persistence fallback: if active DB is custom/dedicated, also load from Central DB so no halaqahs vanish!
-      if (this.getActiveDb() !== this.getCentralDb()) {
-        try {
-          const centralSnap = await safeGetDocs(collection(this.getCentralDb(), 'halaqahs'));
-          centralSnap.forEach(d => {
-            const h = d.data() as Halaqah;
-            if (h?.id && !deletedHalaqahIds.has(h.id) && !cloudList.some(item => item.id === h.id)) {
-              // Strictly isolate: only pull halaqahs that belong to this complex or have no complexId assigned
-              if (!h.complexId || (this.activeComplexId && h.complexId === this.activeComplexId)) {
-                cloudList.push({ ...h, capacity: h.capacity || 15 });
-              }
-            }
-          });
-        } catch {}
-      }
     } catch (e) {
       handleFirestoreError(e, OperationType.LIST, 'halaqahs');
     }
@@ -5456,11 +5941,6 @@ export class OmranDataService {
     emitCloudSyncEvent('syncing', 'جاري حفظ إعدادات المنصة سحابياً...', 'settings');
     try {
       await setDoc(doc(this.getActiveDb(), 'settings', 'main'), clean, { merge: true });
-      if (this.getActiveDb() !== this.getCentralDb()) {
-        try {
-          await setDoc(doc(this.getCentralDb(), 'settings', 'main'), clean, { merge: true });
-        } catch {}
-      }
       emitCloudSyncEvent('synced', 'تم حفظ الإعدادات في قاعدة البيانات ✓', 'settings');
     } catch (e) {
       handleFirestoreError(e, OperationType.WRITE, 'settings/main');
@@ -5617,30 +6097,40 @@ export class OmranDataService {
       return null;
     };
 
-    const dbs: Firestore[] = [this.getActiveDb()];
-    if (this.getCentralDb() !== this.getActiveDb()) {
-      dbs.push(this.getCentralDb());
-    }
+    const activeDb = this.getActiveDb();
+    const centralDb = this.getCentralDb();
+    const dbs: Firestore[] = [activeDb];
 
     for (const currentDb of dbs) {
       const found = await probeDb(currentDb);
       if (found) return found;
     }
 
-    // Fallback: scan any isolated custom complex databases
-    try {
-      const allComplexes = await this.loadComplexes();
-      for (const comp of allComplexes) {
-        if (comp?.databaseConfig?.isCustom && comp.databaseConfig?.projectId) {
-          const compDb = this.getFirestoreInstanceForComplex(comp);
-          if (compDb && !dbs.includes(compDb)) {
-            dbs.push(compDb);
-            const found = await probeDb(compDb);
+    // Only scan across other registered DBs if currently on Central/Primary DB (e.g. root public lookup)
+    if (activeDb === centralDb) {
+      try {
+        const allComplexes = await this.loadComplexes();
+        for (const comp of allComplexes) {
+          if (comp?.databaseConfig?.isCustom && comp.databaseConfig?.projectId) {
+            const compDb = this.getFirestoreInstanceForComplex(comp);
+            if (compDb && !dbs.includes(compDb)) {
+              dbs.push(compDb);
+              const found = await probeDb(compDb);
+              if (found) return found;
+            }
+          }
+        }
+        const registry = await this.loadDatabaseRegistry().catch(() => ({ complexes: [], halaqahs: [], updatedAt: '' }));
+        for (const hEntry of registry.halaqahs) {
+          const hDb = this.getFirestoreFromConfig(hEntry.firebaseConfig, `halaqah_${hEntry.targetId}`);
+          if (hDb && !dbs.includes(hDb)) {
+            dbs.push(hDb);
+            const found = await probeDb(hDb);
             if (found) return found;
           }
         }
-      }
-    } catch {}
+      } catch {}
+    }
 
     return null;
   }
@@ -5806,25 +6296,12 @@ export class OmranDataService {
         };
       };
 
-      const mergeAndEmit = (activeDocs: TeacherAccount[], centralDocs: TeacherAccount[]) => {
+      const mergeAndEmit = (activeDocs: TeacherAccount[]) => {
         const deletedTeacherIds = getDeletedTeacherIds();
         const mergedMap = new Map<string, TeacherAccount>();
         for (const t of activeDocs) {
           if (t?.id && !deletedTeacherIds.has(t.id)) {
             mergedMap.set(t.id, t);
-          }
-        }
-        if (this.activeComplexId) {
-          for (const ct of centralDocs) {
-            if (ct?.id && !deletedTeacherIds.has(ct.id) && !mergedMap.has(ct.id)) {
-              const isAssigned =
-                ct.complexId === this.activeComplexId ||
-                (Array.isArray(ct.complexIds) && ct.complexIds.includes(this.activeComplexId)) ||
-                ct.role === 'developer';
-              if (isAssigned) {
-                mergedMap.set(ct.id, ct);
-              }
-            }
           }
         }
 
@@ -5838,42 +6315,20 @@ export class OmranDataService {
         }
       };
 
-      let latestActive: TeacherAccount[] = [];
-      let latestCentral: TeacherAccount[] = [];
       const activeDb = this.getActiveDb();
-      const centralDb = this.getCentralDb();
-
       const unsubActive = onSnapshot(collection(activeDb, 'teachers'), snap => {
         const list: TeacherAccount[] = [];
         snap.forEach(d => {
           const t = d.data() as TeacherAccount;
           if (t?.id) list.push(t);
         });
-        latestActive = list;
-        mergeAndEmit(latestActive, latestCentral);
+        mergeAndEmit(list);
         notify(snap);
       }, err => {
         handleFirestoreError(err, OperationType.LIST, 'teachers');
       });
 
-      let unsubCentral: (() => void) | null = null;
-      if (activeDb !== centralDb) {
-        unsubCentral = onSnapshot(collection(centralDb, 'teachers'), snap => {
-          const list: TeacherAccount[] = [];
-          snap.forEach(d => {
-            const t = d.data() as TeacherAccount;
-            if (t?.id) list.push(t);
-          });
-          latestCentral = list;
-          mergeAndEmit(latestActive, latestCentral);
-          notify(snap);
-        }, () => {});
-      }
-
-      return () => {
-        unsubActive();
-        if (unsubCentral) unsubCentral();
-      };
+      return unsubActive;
     } catch (e) {
       return () => {};
     }
@@ -5909,7 +6364,7 @@ export class OmranDataService {
     }
   }
 
-  // Real-time synchronization of deleted records across all devices and clients
+  // Real-time synchronization of deleted records strictly in Active DB
   static subscribeTombstones(callback: (tombstones: {
     deletedStudents: Set<string>;
     deletedTeachers: Set<string>;
@@ -5951,21 +6406,13 @@ export class OmranDataService {
         }
       };
 
-      const unsubCentral = onSnapshot(doc(this.getCentralDb(), 'settings', 'deleted_records'), handleSnap, () => {});
-      if (this.getActiveDb() !== this.getCentralDb()) {
-        const unsubActive = onSnapshot(doc(this.getActiveDb(), 'settings', 'deleted_records'), handleSnap, () => {});
-        return () => {
-          unsubCentral();
-          unsubActive();
-        };
-      }
-      return unsubCentral;
+      return onSnapshot(doc(this.getActiveDb(), 'settings', 'deleted_records'), handleSnap, () => {});
     } catch {
       return () => {};
     }
   }
 
-  // Live synchronization of active halaqah across all supervisor devices and sessions
+  // Live synchronization of active halaqah strictly in Active DB
   static async syncActiveHalaqah(halaqahId: string, complexId?: string, updatedBy?: string): Promise<void> {
     try {
       const payload = {
@@ -5974,10 +6421,7 @@ export class OmranDataService {
         updatedBy: updatedBy || '',
         updatedAt: Date.now(),
       };
-      await setDoc(doc(this.getCentralDb(), 'settings', 'active_halaqah_sync'), payload, { merge: true });
-      if (this.getActiveDb() !== this.getCentralDb()) {
-        await setDoc(doc(this.getActiveDb(), 'settings', 'active_halaqah_sync'), payload, { merge: true });
-      }
+      await setDoc(doc(this.getActiveDb(), 'settings', 'active_halaqah_sync'), payload, { merge: true });
     } catch (e) {
       console.warn('Failed to sync active halaqah to firestore:', e);
     }
@@ -5994,15 +6438,7 @@ export class OmranDataService {
         }
       };
 
-      const unsubCentral = onSnapshot(doc(this.getCentralDb(), 'settings', 'active_halaqah_sync'), handleSnap, () => {});
-      if (this.getActiveDb() !== this.getCentralDb()) {
-        const unsubActive = onSnapshot(doc(this.getActiveDb(), 'settings', 'active_halaqah_sync'), handleSnap, () => {});
-        return () => {
-          unsubCentral();
-          unsubActive();
-        };
-      }
-      return unsubCentral;
+      return onSnapshot(doc(this.getActiveDb(), 'settings', 'active_halaqah_sync'), handleSnap, () => {});
     } catch {
       return () => {};
     }
@@ -6121,11 +6557,6 @@ export class OmranDataService {
 
     try {
       await deleteDoc(doc(this.getActiveDb(), 'exams', examId));
-      if (this.getActiveDb() !== this.getCentralDb()) {
-        try {
-          await deleteDoc(doc(this.getCentralDb(), 'exams', examId));
-        } catch {}
-      }
       broadcastDataUpdate('exam-deleted', examId);
       emitCloudSyncEvent('synced', 'تم حذف الاختبار من قاعدة البيانات ✓', 'exams');
     } catch (e) {
@@ -6922,9 +7353,6 @@ export class OmranDataService {
     for (const comp of complexesList) {
       if (comp?.id) {
         await setDoc(doc(this.getActiveDb(), 'complexes', comp.id), cleanFirestoreData(comp));
-        if (this.getActiveDb() !== this.getCentralDb()) {
-          await setDoc(doc(this.getCentralDb(), 'complexes', comp.id), cleanFirestoreData(comp)).catch(() => {});
-        }
       }
     }
     await yieldTick();
@@ -6945,9 +7373,6 @@ export class OmranDataService {
     for (const t of teachersList) {
       if (t?.id) {
         await setDoc(doc(this.getActiveDb(), 'teachers', t.id), cleanFirestoreData(t));
-        if (this.getActiveDb() !== this.getCentralDb()) {
-          await setDoc(doc(this.getCentralDb(), 'teachers', t.id), cleanFirestoreData(t)).catch(() => {});
-        }
       }
     }
     await yieldTick();
@@ -7101,9 +7526,6 @@ export class OmranDataService {
     if (backup.aiConfig) {
       try {
         await setDoc(doc(this.getActiveDb(), 'settings', 'ai_config'), cleanFirestoreData(backup.aiConfig), { merge: true });
-        if (this.getActiveDb() !== this.getCentralDb()) {
-          await setDoc(doc(this.getCentralDb(), 'settings', 'ai_config'), cleanFirestoreData(backup.aiConfig), { merge: true }).catch(() => {});
-        }
       } catch {}
     }
 
@@ -7192,14 +7614,6 @@ export class OmranDataService {
         setLocalCache(`${OMRAN_CACHE_KEYS.PLAN_SCHEDULE}_${docKey}`, data);
         return data;
       }
-      if (this.getActiveDb() !== this.getCentralDb()) {
-        const centralSnap = await safeGetDoc(doc(this.getCentralDb(), 'settings', docKey));
-        if (centralSnap && centralSnap.exists()) {
-          const data = centralSnap.data() as ComplexPlanScheduleConfig;
-          setLocalCache(`${OMRAN_CACHE_KEYS.PLAN_SCHEDULE}_${docKey}`, data);
-          return data;
-        }
-      }
       // Fallback: Check if active complex document has planScheduleConfig
       if (complexId && complexId !== 'default') {
         const complexSnap = await safeGetDoc(doc(this.getActiveDb(), 'complexes', complexId));
@@ -7242,9 +7656,6 @@ export class OmranDataService {
     }
 
     const dbs = [this.getActiveDb()];
-    if (this.getCentralDb() !== this.getActiveDb()) {
-      dbs.push(this.getCentralDb());
-    }
 
     try {
       const writes: Promise<any>[] = dbs.flatMap(targetDb => [
@@ -7469,11 +7880,6 @@ export class OmranDataService {
     emitCloudSyncEvent('syncing', 'جاري حفظ المستند في الأرشيف السحابي...', 'library');
     try {
       await setDoc(doc(this.getActiveDb(), 'library_docs', normalizedDoc.id), cleanFirestoreData(normalizedDoc), { merge: true });
-      if (this.getActiveDb() !== this.getCentralDb()) {
-        try {
-          await setDoc(doc(this.getCentralDb(), 'library_docs', normalizedDoc.id), cleanFirestoreData(normalizedDoc), { merge: true });
-        } catch {}
-      }
       emitCloudSyncEvent('synced', 'تم حفظ المستند في السحابة ✓', 'library');
     } catch (e) {
       console.warn('Library document cloud error:', e);
@@ -7491,11 +7897,6 @@ export class OmranDataService {
     emitCloudSyncEvent('syncing', 'جاري حذف المستند من الأرشيف السحابي...', 'library');
     try {
       await deleteDoc(doc(this.getActiveDb(), 'library_docs', documentId));
-      if (this.getActiveDb() !== this.getCentralDb()) {
-        try {
-          await deleteDoc(doc(this.getCentralDb(), 'library_docs', documentId));
-        } catch {}
-      }
       emitCloudSyncEvent('synced', 'تم حذف المستند ✓', 'library');
     } catch (e) {
       console.warn('Delete library doc cloud error:', e);
@@ -7572,10 +7973,11 @@ export class OmranDataService {
     const deletedIds = this.getDeletedApplicationIds();
     const itemsMap = new Map<string, StudentRegistrationApplication>();
 
+    const activeTargetDb = this.getActiveDb();
     try {
       // 1. Resilient check in settings/registration_applications first to ingest tombstones and official items
       try {
-        const settingsSnap = await safeGetDoc(doc(this.getCentralDb(), 'settings', 'registration_applications'));
+        const settingsSnap = await safeGetDoc(doc(activeTargetDb, 'settings', 'registration_applications'));
         if (settingsSnap && settingsSnap.exists()) {
           const data = settingsSnap.data();
           if (Array.isArray(data?.deletedIds)) {
@@ -7597,9 +7999,9 @@ export class OmranDataService {
         }
       } catch {}
 
-      // 2. Primary check on registration_applications collection
+      // 2. Active DB check on registration_applications collection
       try {
-        const colSnap = await safeGetDocs(collection(this.getCentralDb(), 'registration_applications'));
+        const colSnap = await safeGetDocs(collection(activeTargetDb, 'registration_applications'));
         if (colSnap && colSnap.docs) {
           colSnap.docs.forEach(d => {
             const data = d.data();
@@ -7607,33 +8009,13 @@ export class OmranDataService {
               const item = { ...data, id: d.id } as StudentRegistrationApplication;
               itemsMap.set(item.id, item);
             } else if (deletedIds.has(d.id)) {
-              // Self-heal: remove document if it exists but is tombstoned
-              deleteDoc(doc(this.getCentralDb(), 'registration_applications', d.id)).catch(() => {});
+              deleteDoc(doc(activeTargetDb, 'registration_applications', d.id)).catch(() => {});
               itemsMap.delete(d.id);
             }
           });
         }
       } catch (e) {
         console.warn('[OmranDataService] Col snap error in loadRegistrationApplications:', e);
-      }
-
-      // 3. Fallback check on activeDb if different
-      if (this.getActiveDb() !== this.getCentralDb()) {
-        try {
-          const activeColSnap = await safeGetDocs(collection(this.getActiveDb(), 'registration_applications'));
-          if (activeColSnap && activeColSnap.docs) {
-            activeColSnap.docs.forEach(d => {
-              const data = d.data();
-              if (data && !deletedIds.has(d.id)) {
-                const item = { ...data, id: d.id } as StudentRegistrationApplication;
-                itemsMap.set(item.id, item);
-              } else if (deletedIds.has(d.id)) {
-                deleteDoc(doc(this.getActiveDb(), 'registration_applications', d.id)).catch(() => {});
-                itemsMap.delete(d.id);
-              }
-            });
-          }
-        } catch {}
       }
 
       const mergedList = Array.from(itemsMap.values())
@@ -7666,10 +8048,7 @@ export class OmranDataService {
       window.dispatchEvent(new CustomEvent('omran:new-registration-application', { detail: app }));
     } catch {}
 
-    const dbs = [this.getCentralDb()];
-    if (this.getActiveDb() !== this.getCentralDb()) {
-      dbs.push(this.getActiveDb());
-    }
+    const dbs = [this.getActiveDb()];
 
     // 2. Direct document save to registration_applications/{app.id}
     const cleanApp = cleanFirestoreData(app);
@@ -7776,10 +8155,7 @@ export class OmranDataService {
     } catch {}
     broadcastDataUpdate('registration_application_deleted', applicationId);
 
-    const dbs = [this.getCentralDb()];
-    if (this.getActiveDb() !== this.getCentralDb()) {
-      dbs.push(this.getActiveDb());
-    }
+    const dbs = [this.getActiveDb()];
 
     // 5. Delete Firestore document and update settings document with deletedIds tombstone
     await Promise.all(
@@ -7854,10 +8230,12 @@ export class OmranDataService {
       unsubs.push(() => window.removeEventListener('omran:registration-application-deleted', handleDeletedEvent));
     }
 
+    const activeTargetDb = this.getActiveDb();
+
     // 0. Live subscription to tombstone changes in settings/deleted_records to purge in real-time
     try {
       const unsubTomb = onSnapshot(
-        doc(this.getCentralDb(), 'settings', 'deleted_records'),
+        doc(activeTargetDb, 'settings', 'deleted_records'),
         snap => {
           if (snap.exists()) {
             const data = snap.data();
@@ -7882,10 +8260,10 @@ export class OmranDataService {
       unsubs.push(unsubTomb);
     } catch {}
 
-    // 1. Live subscription to collection(centralDb, 'registration_applications')
+    // 1. Live subscription to collection(activeTargetDb, 'registration_applications')
     try {
       const unsubCol = onSnapshot(
-        collection(this.getCentralDb(), 'registration_applications'),
+        collection(activeTargetDb, 'registration_applications'),
         snapshot => {
           let hasChanges = false;
           let newlyAddedApp: StudentRegistrationApplication | undefined;
@@ -7921,10 +8299,10 @@ export class OmranDataService {
       // non-blocking
     }
 
-    // 2. Dual-redundant live subscription to doc(centralDb, 'settings', 'registration_applications')
+    // 2. Dual-redundant live subscription to doc(activeTargetDb, 'settings', 'registration_applications')
     try {
       const unsubDoc = onSnapshot(
-        doc(this.getCentralDb(), 'settings', 'registration_applications'),
+        doc(activeTargetDb, 'settings', 'registration_applications'),
         snap => {
           if (snap.exists()) {
             const data = snap.data();
@@ -7975,29 +8353,6 @@ export class OmranDataService {
     } catch (e) {
       // non-blocking
     }
-
-    // 3. ActiveDb collection subscription if different
-    if (this.getActiveDb() !== this.getCentralDb()) {
-      try {
-        const unsubActiveCol = onSnapshot(
-          collection(this.getActiveDb(), 'registration_applications'),
-          snapshot => {
-            const freshDeleted = OmranDataService.getDeletedApplicationIds();
-            snapshot.docChanges().forEach(change => {
-              const docId = change.doc.id;
-              if (change.type === 'removed' || freshDeleted.has(docId) || deletedIds.has(docId)) {
-                itemsMap.delete(docId);
-              } else {
-                itemsMap.set(docId, { ...change.doc.data(), id: docId } as StudentRegistrationApplication);
-              }
-            });
-            emit(!isInitialLoad);
-          },
-          () => {}
-        );
-        unsubs.push(unsubActiveCol);
-    } catch {}
-  }
 
     // 4. Local cross-tab & custom event listener
     const handleLocalUpdate = () => {
@@ -8168,7 +8523,6 @@ export class OmranDataService {
     } catch {}
 
     const targetDb = this.getActiveDb();
-    const centralDb = this.getCentralDb();
 
     emitCloudSyncEvent('syncing', 'جاري حفظ صنف المتجر في السحابة...', 'store_items');
     try {
@@ -8193,9 +8547,6 @@ export class OmranDataService {
       };
 
       await setDoc(doc(targetDb, 'settings', 'store_items_data'), payload, { merge: true });
-      if (centralDb !== targetDb) {
-        await setDoc(doc(centralDb, 'settings', 'store_items_data'), payload, { merge: true }).catch(() => {});
-      }
       emitCloudSyncEvent('synced', 'تم حفظ صنف المتجر في قاعدة البيانات ✓', 'store_items');
     } catch (err) {
       console.warn('[OmranDataService] settings/store_items_data sync warning:', err);
@@ -8203,9 +8554,6 @@ export class OmranDataService {
 
     try {
       await setDoc(doc(targetDb, 'store_items', clean.id), clean, { merge: true });
-      if (centralDb !== targetDb) {
-        await setDoc(doc(centralDb, 'store_items', clean.id), clean, { merge: true }).catch(() => {});
-      }
     } catch {}
   }
 
@@ -8225,7 +8573,6 @@ export class OmranDataService {
     } catch {}
 
     const targetDb = this.getActiveDb();
-    const centralDb = this.getCentralDb();
 
     emitCloudSyncEvent('syncing', 'جاري حذف الصنف من المتجر السحابي...', 'store_items');
     try {
@@ -8245,9 +8592,6 @@ export class OmranDataService {
       };
 
       await setDoc(doc(targetDb, 'settings', 'store_items_data'), payload, { merge: true });
-      if (centralDb !== targetDb) {
-        await setDoc(doc(centralDb, 'settings', 'store_items_data'), payload, { merge: true }).catch(() => {});
-      }
       emitCloudSyncEvent('synced', 'تم حذف الصنف من قاعدة البيانات ✓', 'store_items');
     } catch (err) {
       console.warn('[OmranDataService] settings/store_items_data delete sync warning:', err);
@@ -8255,9 +8599,6 @@ export class OmranDataService {
 
     try {
       await deleteDoc(doc(targetDb, 'store_items', itemId));
-      if (centralDb !== targetDb) {
-        await deleteDoc(doc(centralDb, 'store_items', itemId)).catch(() => {});
-      }
     } catch {}
   }
 
@@ -8491,7 +8832,6 @@ export class OmranDataService {
    */
   static async markStorePurchaseDelivered(purchaseId: string, deliveredBy?: string): Promise<boolean> {
     const targetDb = this.getActiveDb();
-    const centralDb = this.getCentralDb();
     const nowIso = new Date().toISOString();
     const deliverer = deliveredBy || 'المشرف';
 
@@ -8545,9 +8885,6 @@ export class OmranDataService {
       };
 
       await setDoc(doc(targetDb, 'settings', 'store_purchases_data'), payload, { merge: true });
-      if (centralDb !== targetDb) {
-        await setDoc(doc(centralDb, 'settings', 'store_purchases_data'), payload, { merge: true }).catch(() => {});
-      }
     } catch (err) {
       console.warn('[OmranDataService] markStorePurchaseDelivered cloud warning:', err);
     }
@@ -8586,7 +8923,6 @@ export class OmranDataService {
     restoredItemQuantity?: number;
   }> {
     const targetDb = this.getActiveDb();
-    const centralDb = this.getCentralDb();
     const nowIso = new Date().toISOString();
     const actorRole = params.role || 'supervisor';
     const actorName = params.refundedBy || (actorRole === 'student' ? 'الطالب' : 'المشرف');
@@ -8730,20 +9066,6 @@ export class OmranDataService {
         window.dispatchEvent(new CustomEvent('omran:store-purchases-updated', { detail: result.updatedPurchase }));
       }
 
-      // Also sync to centralDb if distinct
-      if (centralDb !== targetDb) {
-        try {
-          await setDoc(doc(centralDb, 'settings', 'store_purchases_data'), {
-            purchases: cleanFirestoreData(result.updatedPurchasesList),
-            updatedAt: nowIso
-          }, { merge: true });
-          await setDoc(doc(centralDb, 'settings', 'store_items_data'), {
-            items: cleanFirestoreData(result.updatedItemsList),
-            updatedAt: nowIso
-          }, { merge: true });
-        } catch {}
-      }
-
       return {
         success: true,
         message: actorRole === 'student'
@@ -8822,7 +9144,6 @@ export class OmranDataService {
    */
   static async deleteStorePurchase(purchaseId: string): Promise<boolean> {
     const targetDb = this.getActiveDb();
-    const centralDb = this.getCentralDb();
     const nowIso = new Date().toISOString();
 
     // 1. Remove from local cache immediately
@@ -8854,9 +9175,6 @@ export class OmranDataService {
       };
 
       await setDoc(doc(targetDb, 'settings', 'store_purchases_data'), payload, { merge: true });
-      if (centralDb !== targetDb) {
-        await setDoc(doc(centralDb, 'settings', 'store_purchases_data'), payload, { merge: true }).catch(() => {});
-      }
     } catch (err) {
       console.warn('[OmranDataService] deleteStorePurchase cloud sync warning:', err);
     }
@@ -8864,9 +9182,6 @@ export class OmranDataService {
     // 3. Also try deleting from store_purchases collection
     try {
       await deleteDoc(doc(targetDb, 'store_purchases', purchaseId));
-      if (centralDb !== targetDb) {
-        await deleteDoc(doc(centralDb, 'store_purchases', purchaseId)).catch(() => {});
-      }
     } catch {}
 
     return true;
@@ -9301,7 +9616,838 @@ export class OmranDataService {
       };
     }
   }
+
+  /**
+   * Test connection and write/read permission on an arbitrary Firebase config
+   */
+  static async testFirebaseConfigConnection(config: DatabaseRegistryFirebaseConfig): Promise<{ ok: boolean; error?: string }> {
+    try {
+      const targetDb = this.getFirestoreFromConfig(config, `probe_${config.projectId}_${Date.now()}`);
+      await setDoc(doc(targetDb, 'settings', 'omran_connection_test'), {
+        checkedAt: new Date().toISOString(),
+        projectId: config.projectId
+      }, { merge: true });
+      return { ok: true };
+    } catch (err: any) {
+      const msg = err?.message || String(err);
+      return { ok: false, error: msg };
+    }
+  }
+
+  /**
+   * Migrate Primary Platform Database to a new Firebase project without overwriting externally isolated DBs
+   */
+  static async migratePrimaryDatabaseToNewProject(
+    options: DatabaseRegistryFirebaseConfig,
+    onProgress?: (progress: ComplexMigrationProgress) => void
+  ): Promise<{ success: boolean; totalDocs: number; targetProjectId: string }> {
+    const logs: string[] = [];
+    const addLog = (msg: string) => {
+      const time = new Date().toLocaleTimeString('ar-SA', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+      logs.push(`[${time}] ${msg}`);
+    };
+
+    const targetProjId = (options.projectId || '').trim();
+    const targetApiKey = (options.apiKey || '').trim();
+    if (!targetProjId || !targetApiKey) {
+      throw new Error('معرف المشروع ومفتاح Web API Key مطلوبان لنقل القاعدة الأساسية.');
+    }
+
+    onProgress?.({
+      step: 1,
+      totalSteps: 6,
+      percent: 10,
+      title: 'اختبار الاتصال بالقاعدة الأساسية الجديدة',
+      detail: `الاتصال بمشروع (${targetProjId})...`,
+      logs: [...logs]
+    });
+
+    const targetDb = this.getFirestoreFromConfig(options, `primary_mig_${targetProjId}_${Date.now()}`);
+    await setDoc(doc(targetDb, 'settings', 'omran_primary_migration_init'), {
+      initializedAt: new Date().toISOString(),
+      sourceProjectId: this.primaryOverrideConfig?.projectId || (firebaseConfig as any).projectId,
+      targetProjectId: targetProjId
+    }, { merge: true });
+    addLog(`تم التحقق من الاتصال بالمشروع المستهدف (${targetProjId}) بنجاح.`);
+
+    const registry = await this.loadDatabaseRegistry().catch(() => ({ complexes: [], halaqahs: [], updatedAt: '' }));
+    const isolatedComplexIds = new Set<string>(registry.complexes.map(c => c.targetId));
+    const isolatedHalaqahIds = new Set<string>(registry.halaqahs.map(h => h.targetId));
+
+    const sourceDb = this.getCentralDb();
+    const complexSnap = await safeGetDocs(collection(sourceDb, 'complexes'), 5000);
+    complexSnap.forEach(d => {
+      const c = d.data() as QuranComplex;
+      if (c?.databaseConfig?.isCustom && c.databaseConfig?.projectId) {
+        isolatedComplexIds.add(c.id || d.id);
+      }
+    });
+
+    const collectionsToCopy = [
+      'complexes',
+      'halaqahs',
+      'teachers',
+      'students',
+      'attendance',
+      'evaluations',
+      'criteria',
+      'exams',
+      'exam_submissions',
+      'certificates',
+      'violations',
+      'mosques',
+      'teacher_shifts',
+      'teacher_attendance',
+      'surah_recordings',
+      'listening_logs',
+      'library_docs',
+      'registration_applications',
+      'store_items',
+      'store_purchases',
+      'chats',
+      'settings'
+    ];
+
+    let totalDocs = 0;
+    for (let idx = 0; idx < collectionsToCopy.length; idx++) {
+      const colName = collectionsToCopy[idx];
+      const pct = Math.round(15 + ((idx + 1) / collectionsToCopy.length) * 70);
+      onProgress?.({
+        step: 2 + Math.min(3, Math.floor((idx / collectionsToCopy.length) * 4)),
+        totalSteps: 6,
+        percent: pct,
+        title: `ترحيل مجموعة ${colName}`,
+        detail: `نقل السجلات مع استثناء المجمعات والحلقات المفصولة خارجياً...`,
+        logs: [...logs]
+      });
+
+      try {
+        const snap = await safeGetDocs(collection(sourceDb, colName), 5000);
+        for (const d of snap.docs) {
+          const data = d.data() as any;
+          if (colName !== 'complexes' && colName !== 'settings') {
+            if (data?.complexId && isolatedComplexIds.has(data.complexId)) {
+              continue; // Preserve external isolation — do not copy operational docs of isolated complexes
+            }
+            if (data?.halaqahId && isolatedHalaqahIds.has(data.halaqahId)) {
+              continue; // Preserve separated halaqah isolation
+            }
+            if (colName === 'halaqahs' && isolatedHalaqahIds.has(d.id)) {
+              continue;
+            }
+          }
+          await setDoc(doc(targetDb, colName, d.id), cleanFirestoreData(data), { merge: true });
+          totalDocs++;
+        }
+      } catch (colErr) {
+        addLog(`ملاحظة في ${colName}: ${(colErr as any)?.message || 'تخطي'}`);
+      }
+    }
+
+    onProgress?.({
+      step: 5,
+      totalSteps: 6,
+      percent: 90,
+      title: 'تسجيل القاعدة الأساسية الجديدة في السجل المركزي',
+      detail: `توجيه جميع الجلسات إلى (${targetProjId})...`,
+      logs: [...logs]
+    });
+
+    const normalizedCfg: DatabaseRegistryFirebaseConfig = {
+      projectId: targetProjId,
+      apiKey: targetApiKey,
+      authDomain: options.authDomain || `${targetProjId}.firebaseapp.com`,
+      storageBucket: options.storageBucket || `${targetProjId}.firebasestorage.app`,
+      appId: options.appId || '',
+      databaseId: options.databaseId || '(default)',
+      connectedEmail: options.connectedEmail || ''
+    };
+
+    this.primaryOverrideConfig = normalizedCfg;
+    this.primaryOverrideDb = this.getFirestoreFromConfig(normalizedCfg, 'primary_override');
+    if (typeof window !== 'undefined') {
+      try {
+        localStorage.setItem(OMRAN_PRIMARY_DB_OVERRIDE_KEY, JSON.stringify(normalizedCfg));
+      } catch {}
+    }
+
+    await this.upsertDatabaseRegistryEntry({
+      id: 'primary_platform',
+      type: 'primary',
+      targetId: 'primary_platform',
+      targetName: 'القاعدة الأساسية للمنصة',
+      firebaseConfig: normalizedCfg,
+      migratedAt: new Date().toISOString()
+    });
+
+    addLog(`✅ اكتمل نقل القاعدة الأساسية (${totalDocs} وثيقة) بنجاح تام.`);
+    onProgress?.({
+      step: 6,
+      totalSteps: 6,
+      percent: 100,
+      title: 'تم نقل القاعدة الأساسية بنجاح 100%!',
+      detail: `أصبحت (${targetProjId}) هي القاعدة الأساسية الفعالة للمنصة.`,
+      logs: [...logs]
+    });
+
+    return { success: true, totalDocs, targetProjectId: targetProjId };
+  }
+
+  /**
+   * Separate / migrate a single Halaqah or entire Mosque (with all its halaqahs) to its own dedicated Firebase DB
+   */
+  static async migrateHalaqahToDedicatedDatabase(
+    options: {
+      mode: 'halaqah' | 'mosque';
+      halaqahId?: string;
+      mosqueName?: string;
+      complexId: string;
+      targetProjectId: string;
+      targetApiKey: string;
+      targetDatabaseId?: string;
+      targetAuthDomain?: string;
+      targetStorageBucket?: string;
+      targetAppId?: string;
+      targetGoogleEmail?: string;
+      purgeFromSource?: boolean;
+    },
+    onProgress?: (progress: ComplexMigrationProgress) => void
+  ): Promise<{ success: boolean; migratedHalaqahs: number; migratedStudents: number; totalDocs: number }> {
+    const logs: string[] = [];
+    const addLog = (msg: string) => {
+      const time = new Date().toLocaleTimeString('ar-SA', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+      logs.push(`[${time}] ${msg}`);
+    };
+
+    const targetProjId = (options.targetProjectId || '').trim();
+    const targetApiKey = (options.targetApiKey || '').trim();
+    if (!targetProjId || !targetApiKey) {
+      throw new Error('معرف مشروع Firebase ومفتاح API مطلوبان لإتمام الفصل.');
+    }
+
+    const allComplexes = await this.loadComplexes();
+    const parentComplex = allComplexes.find(c => c.id === options.complexId) || null;
+    const sourceDb = parentComplex ? this.getFirestoreInstanceForComplex(parentComplex) : this.getCentralDb();
+
+    onProgress?.({
+      step: 1,
+      totalSteps: 6,
+      percent: 10,
+      title: 'تهيئة قاعدة البيانات المستقلة للحلقة/الجامع',
+      detail: `الاتصال بمشروع (${targetProjId})...`,
+      logs: [...logs]
+    });
+
+    const normalizedCfg: DatabaseRegistryFirebaseConfig = {
+      projectId: targetProjId,
+      apiKey: targetApiKey,
+      authDomain: options.targetAuthDomain || `${targetProjId}.firebaseapp.com`,
+      storageBucket: options.targetStorageBucket || `${targetProjId}.firebasestorage.app`,
+      appId: options.targetAppId || '',
+      databaseId: options.targetDatabaseId || '(default)',
+      connectedEmail: options.targetGoogleEmail || ''
+    };
+
+    const targetDb = this.getFirestoreFromConfig(normalizedCfg, `halaqah_mig_${targetProjId}_${Date.now()}`);
+    await setDoc(doc(targetDb, 'settings', 'omran_halaqah_migration_init'), {
+      initializedAt: new Date().toISOString(),
+      mode: options.mode,
+      complexId: options.complexId,
+      mosqueName: options.mosqueName || null
+    }, { merge: true });
+    addLog(`تم الاتصال والتحقق من صلاحيات الكتابة في (${targetProjId}).`);
+
+    // Gather Halaqahs from sourceDb
+    const halSnap = await safeGetDocs(collection(sourceDb, 'halaqahs'), 5000);
+    const allSourceHalaqahs = halSnap.docs.map(d => ({ ...d.data(), id: d.id } as Halaqah));
+    const targetHalaqahs = allSourceHalaqahs.filter(h => {
+      if (options.mode === 'halaqah') {
+        return h.id === options.halaqahId;
+      }
+      const normMosque = normalizeTeacherText(options.mosqueName || '');
+      return (!options.complexId || h.complexId === options.complexId) &&
+        normMosque && normalizeTeacherText(h.mosqueName || '') === normMosque;
+    });
+
+    if (targetHalaqahs.length === 0) {
+      throw new Error('لم يتم العثور على حلقات مطابقة للنقل في المجمع المحدد.');
+    }
+
+    const targetHalaqahIds = new Set(targetHalaqahs.map(h => h.id));
+
+    onProgress?.({
+      step: 2,
+      totalSteps: 6,
+      percent: 30,
+      title: 'استخراج الطلاب والمعلمين والسجلات',
+      detail: `حصر بيانات (${targetHalaqahs.length}) حلقة...`,
+      logs: [...logs]
+    });
+
+    const stdSnap = await safeGetDocs(collection(sourceDb, 'students'), 5000);
+    const targetStudents = stdSnap.docs
+      .map(d => ({ ...d.data(), id: d.id } as Student))
+      .filter(s => s.halaqahId && targetHalaqahIds.has(s.halaqahId));
+    const targetStudentIds = new Set(targetStudents.map(s => s.id));
+
+    const teacherSnap = await safeGetDocs(collection(sourceDb, 'teachers'), 5000);
+    const allTeachers = teacherSnap.docs.map(d => ({ ...d.data(), id: d.id } as TeacherAccount));
+    const assignedTeacherIds = new Set<string>();
+    targetHalaqahs.forEach(h => {
+      if (h.primaryTeacherId) assignedTeacherIds.add(h.primaryTeacherId);
+      if (Array.isArray(h.teacherIds)) h.teacherIds.forEach(id => assignedTeacherIds.add(id));
+    });
+    const targetTeachers = allTeachers.filter(
+      t =>
+        assignedTeacherIds.has(t.id) ||
+        (t.halaqahId && targetHalaqahIds.has(t.halaqahId)) ||
+        (Array.isArray(t.halaqahIds) && t.halaqahIds.some(id => targetHalaqahIds.has(id)))
+    );
+
+    let totalDocs = 0;
+
+    if (parentComplex) {
+      await setDoc(doc(targetDb, 'complexes', parentComplex.id), cleanFirestoreData(parentComplex), { merge: true });
+      totalDocs++;
+    }
+
+    for (const h of targetHalaqahs) {
+      const updatedH: Halaqah = {
+        ...h,
+        databaseConfig: {
+          isCustom: true,
+          isIsolated: true,
+          ...normalizedCfg,
+          migratedAt: new Date().toISOString()
+        }
+      };
+      await setDoc(doc(targetDb, 'halaqahs', h.id), cleanFirestoreData(updatedH), { merge: true });
+      totalDocs++;
+    }
+
+    for (const t of targetTeachers) {
+      await setDoc(doc(targetDb, 'teachers', t.id), cleanFirestoreData(t), { merge: true });
+      totalDocs++;
+    }
+
+    for (const s of targetStudents) {
+      await setDoc(doc(targetDb, 'students', s.id), cleanFirestoreData(s), { merge: true });
+      totalDocs++;
+    }
+
+    onProgress?.({
+      step: 4,
+      totalSteps: 6,
+      percent: 65,
+      title: 'ترحيل الحضور والتقييمات والشهادات',
+      detail: `نقل السجلات التشغيلية للطلاب (${targetStudents.length})...`,
+      logs: [...logs]
+    });
+
+    const studentScopedCols = ['attendance', 'evaluations', 'violations', 'exam_submissions', 'certificates', 'listening_logs'];
+    const movedDocIdsByCol: Record<string, string[]> = {};
+    for (const colName of studentScopedCols) {
+      movedDocIdsByCol[colName] = [];
+      try {
+        const snap = await safeGetDocs(collection(sourceDb, colName), 5000);
+        for (const d of snap.docs) {
+          const data = d.data() as any;
+          if (data?.studentId && targetStudentIds.has(data.studentId)) {
+            await setDoc(doc(targetDb, colName, d.id), cleanFirestoreData(data), { merge: true });
+            movedDocIdsByCol[colName].push(d.id);
+            totalDocs++;
+          }
+        }
+      } catch {}
+    }
+
+    // Copy criteria, exams targeting these halaqahs, mosques & main settings
+    try {
+      const critSnap = await safeGetDocs(collection(sourceDb, 'criteria'), 3500);
+      for (const d of critSnap.docs) {
+        await setDoc(doc(targetDb, 'criteria', d.id), cleanFirestoreData(d.data()), { merge: true });
+      }
+      const examSnap = await safeGetDocs(collection(sourceDb, 'exams'), 3500);
+      for (const d of examSnap.docs) {
+        const ex = d.data() as Exam;
+        if (
+          Array.isArray(ex.targetHalaqat) &&
+          (ex.targetHalaqat.includes('all') || ex.targetHalaqat.some(th => targetHalaqahIds.has(th)))
+        ) {
+          await setDoc(doc(targetDb, 'exams', d.id), cleanFirestoreData(ex), { merge: true });
+        }
+      }
+      const mainSet = await safeGetDoc(doc(sourceDb, 'settings', 'main'), 3000);
+      if (mainSet.exists()) {
+        await setDoc(doc(targetDb, 'settings', 'main'), cleanFirestoreData(mainSet.data()), { merge: true });
+      }
+      const aiSet = await safeGetDoc(doc(sourceDb, 'settings', 'ai_config'), 3000);
+      if (aiSet.exists()) {
+        await setDoc(doc(targetDb, 'settings', 'ai_config'), cleanFirestoreData(aiSet.data()), { merge: true });
+      }
+    } catch {}
+
+    onProgress?.({
+      step: 5,
+      totalSteps: 6,
+      percent: 85,
+      title: 'تحديث سجل القواعد وتنظيف القاعدة المصدر',
+      detail: 'تسجيل الحلقة/الجامع في سجل قواعد البيانات المستقلة...',
+      logs: [...logs]
+    });
+
+    for (const h of targetHalaqahs) {
+      await this.upsertDatabaseRegistryEntry({
+        id: `halaqah_${h.id}`,
+        type: 'halaqah',
+        targetId: h.id,
+        targetName: h.name,
+        complexId: h.complexId || options.complexId,
+        complexName: parentComplex?.name || h.complexName,
+        mosqueName: h.mosqueName || options.mosqueName,
+        firebaseConfig: normalizedCfg,
+        migratedAt: new Date().toISOString()
+      });
+    }
+
+    if (options.purgeFromSource !== false) {
+      for (const s of targetStudents) {
+        await deleteDoc(doc(sourceDb, 'students', s.id)).catch(() => {});
+      }
+      for (const colName of studentScopedCols) {
+        for (const docId of movedDocIdsByCol[colName] || []) {
+          await deleteDoc(doc(sourceDb, colName, docId)).catch(() => {});
+        }
+      }
+      for (const h of targetHalaqahs) {
+        await deleteDoc(doc(sourceDb, 'halaqahs', h.id)).catch(() => {});
+      }
+      addLog(`تم إفراغ سجلات الطلاب والحلقات المنقولة من القاعدة المصدر لتخفيف الحجم.`);
+    }
+
+    onProgress?.({
+      step: 6,
+      totalSteps: 6,
+      percent: 100,
+      title: 'تم فصل الحلقة/الجامع بنجاح 100%!',
+      detail: `تم نقل (${targetHalaqahs.length}) حلقة و (${targetStudents.length}) طالباً إلى مشروع (${targetProjId}).`,
+      logs: [...logs]
+    });
+
+    return {
+      success: true,
+      migratedHalaqahs: targetHalaqahs.length,
+      migratedStudents: targetStudents.length,
+      totalDocs
+    };
+  }
+
+  /**
+   * Live Firestore Storage & Spark Quota Stats across Primary + all Complex DBs + all separated Halaqah DBs
+   */
+  static async fetchAllDatabasesStats(): Promise<DatabaseQuotaStats[]> {
+    const registry = await this.loadDatabaseRegistry().catch(() => ({ complexes: [], halaqahs: [], updatedAt: '' }));
+    const complexes = await this.loadComplexes().catch(() => []);
+
+    type DbTarget = {
+      id: string;
+      name: string;
+      type: 'primary' | 'complex' | 'halaqah';
+      projectId: string;
+      databaseId: string;
+      connectedEmail?: string;
+      instance: Firestore;
+    };
+
+    const targets: DbTarget[] = [];
+    const seenKeys = new Set<string>();
+
+    const primaryProjId = this.primaryOverrideConfig?.projectId || (firebaseConfig as any).projectId || '';
+    const primaryDbId = this.primaryOverrideConfig?.databaseId || TARGET_FIRESTORE_DATABASE_ID || '(default)';
+    seenKeys.add(`${primaryProjId}_${primaryDbId}`);
+    targets.push({
+      id: 'primary_platform',
+      name: 'القاعدة الأساسية للمنصة',
+      type: 'primary',
+      projectId: primaryProjId,
+      databaseId: primaryDbId,
+      connectedEmail: this.primaryOverrideConfig?.connectedEmail,
+      instance: this.getCentralDb()
+    });
+
+    for (const c of complexes) {
+      if (c.databaseConfig?.isCustom && c.databaseConfig?.projectId) {
+        const dbId = c.databaseConfig.databaseId || '(default)';
+        const key = `${c.databaseConfig.projectId}_${dbId}`;
+        if (!seenKeys.has(key)) {
+          seenKeys.add(key);
+          targets.push({
+            id: `complex_${c.id}`,
+            name: `مجمع: ${c.name}`,
+            type: 'complex',
+            projectId: c.databaseConfig.projectId,
+            databaseId: dbId,
+            connectedEmail: c.databaseConfig.connectedEmail,
+            instance: this.getFirestoreInstanceForComplex(c)
+          });
+        }
+      }
+    }
+
+    for (const rc of registry.complexes) {
+      const dbId = rc.firebaseConfig.databaseId || '(default)';
+      const key = `${rc.firebaseConfig.projectId}_${dbId}`;
+      if (!seenKeys.has(key)) {
+        seenKeys.add(key);
+        targets.push({
+          id: rc.id,
+          name: `مجمع: ${rc.targetName}`,
+          type: 'complex',
+          projectId: rc.firebaseConfig.projectId,
+          databaseId: dbId,
+          connectedEmail: rc.firebaseConfig.connectedEmail,
+          instance: this.getFirestoreFromConfig(rc.firebaseConfig, rc.id)
+        });
+      }
+    }
+
+    for (const rh of registry.halaqahs) {
+      const dbId = rh.firebaseConfig.databaseId || '(default)';
+      const key = `${rh.firebaseConfig.projectId}_${dbId}`;
+      if (!seenKeys.has(key)) {
+        seenKeys.add(key);
+        targets.push({
+          id: rh.id,
+          name: rh.mosqueName ? `جامع ${rh.mosqueName} (${rh.targetName})` : `حلقة: ${rh.targetName}`,
+          type: 'halaqah',
+          projectId: rh.firebaseConfig.projectId,
+          databaseId: dbId,
+          connectedEmail: rh.firebaseConfig.connectedEmail,
+          instance: this.getFirestoreFromConfig(rh.firebaseConfig, rh.id)
+        });
+      }
+    }
+
+    const inspectCollections = [
+      'students',
+      'attendance',
+      'evaluations',
+      'teachers',
+      'halaqahs',
+      'complexes',
+      'exams',
+      'exam_submissions',
+      'certificates',
+      'violations',
+      'registration_applications',
+      'library_docs',
+      'surah_recordings',
+      'listening_logs',
+      'mosques',
+      'teacher_shifts',
+      'teacher_attendance',
+      'settings',
+      'criteria'
+    ];
+
+    const SPARK_LIMIT_MB = 1024;
+    const statsList = await Promise.all(
+      targets.map(async (t): Promise<DatabaseQuotaStats> => {
+        const collectionCounts: Record<string, number> = {};
+        let totalDocs = 0;
+        let estimatedBytes = 0;
+        let hasAnySuccess = false;
+        let lastErr = '';
+
+        await Promise.all(
+          inspectCollections.map(async colName => {
+            try {
+              const snap = await safeGetDocs(collection(t.instance, colName), 4500);
+              hasAnySuccess = true;
+              collectionCounts[colName] = snap.size;
+              totalDocs += snap.size;
+              snap.docs.forEach(d => {
+                try {
+                  estimatedBytes += JSON.stringify(d.data()).length + 64;
+                } catch {
+                  estimatedBytes += 256;
+                }
+              });
+            } catch (e: any) {
+              lastErr = e?.message || String(e);
+            }
+          })
+        );
+
+        const estimatedMB = Math.round((estimatedBytes / (1024 * 1024)) * 100) / 100;
+        const remainingMB = Math.round(Math.max(0, SPARK_LIMIT_MB - estimatedMB) * 100) / 100;
+        const storagePercent = Math.min(100, Math.round((estimatedMB / SPARK_LIMIT_MB) * 10000) / 100);
+
+        return {
+          id: t.id,
+          name: t.name,
+          type: t.type,
+          projectId: t.projectId,
+          databaseId: t.databaseId,
+          connectedEmail: t.connectedEmail,
+          totalDocs,
+          collectionCounts,
+          estimatedBytes,
+          estimatedMB,
+          storageLimitMB: SPARK_LIMIT_MB,
+          remainingMB,
+          storagePercent,
+          dailyReadLimit: 50000,
+          dailyWriteLimit: 20000,
+          dailyDeleteLimit: 20000,
+          status: hasAnySuccess ? 'online' : 'error',
+          errorMessage: hasAnySuccess ? undefined : lastErr,
+          lastCheckedAt: new Date().toISOString()
+        };
+      })
+    );
+
+    return statsList;
+  }
+
+  /**
+   * Developer-only cross-DB aggregation across Primary + all registered Complex DBs + all Halaqah DBs
+   */
+  static async loadDeveloperCrossDatabaseAggregation(): Promise<{
+    complexes: QuranComplex[];
+    halaqahs: Halaqah[];
+    students: Student[];
+    teachers: TeacherAccount[];
+    dbSummaries: Array<{
+      dbName: string;
+      dbType: 'primary' | 'complex' | 'halaqah';
+      projectId: string;
+      studentsCount: number;
+      teachersCount: number;
+      halaqahsCount: number;
+    }>;
+  }> {
+    const registry = await this.loadDatabaseRegistry().catch(() => ({ complexes: [], halaqahs: [], updatedAt: '' }));
+    const centralDb = this.getCentralDb();
+    const centralComplexes = await this.loadComplexes().catch(() => []);
+
+    type DbBucket = {
+      name: string;
+      type: 'primary' | 'complex' | 'halaqah';
+      projectId: string;
+      instance: Firestore;
+    };
+    const buckets: DbBucket[] = [
+      {
+        name: 'القاعدة الأساسية للمنصة',
+        type: 'primary',
+        projectId: this.primaryOverrideConfig?.projectId || (firebaseConfig as any).projectId || '',
+        instance: centralDb
+      }
+    ];
+    const seen = new Set<Firestore>([centralDb]);
+
+    for (const c of centralComplexes) {
+      if (c.databaseConfig?.isCustom && c.databaseConfig?.projectId) {
+        const inst = this.getFirestoreInstanceForComplex(c);
+        if (!seen.has(inst)) {
+          seen.add(inst);
+          buckets.push({
+            name: `مجمع ${c.name}`,
+            type: 'complex',
+            projectId: c.databaseConfig.projectId,
+            instance: inst
+          });
+        }
+      }
+    }
+    for (const rc of registry.complexes) {
+      const inst = this.getFirestoreFromConfig(rc.firebaseConfig, rc.id);
+      if (!seen.has(inst)) {
+        seen.add(inst);
+        buckets.push({
+          name: `مجمع ${rc.targetName}`,
+          type: 'complex',
+          projectId: rc.firebaseConfig.projectId,
+          instance: inst
+        });
+      }
+    }
+    for (const rh of registry.halaqahs) {
+      const inst = this.getFirestoreFromConfig(rh.firebaseConfig, rh.id);
+      if (!seen.has(inst)) {
+        seen.add(inst);
+        buckets.push({
+          name: rh.mosqueName ? `جامع ${rh.mosqueName}` : `حلقة ${rh.targetName}`,
+          type: 'halaqah',
+          projectId: rh.firebaseConfig.projectId,
+          instance: inst
+        });
+      }
+    }
+
+    const compMap = new Map<string, QuranComplex>();
+    centralComplexes.forEach(c => compMap.set(c.id, c));
+    const halMap = new Map<string, Halaqah>();
+    const stuMap = new Map<string, Student>();
+    const teachMap = new Map<string, TeacherAccount>();
+    const dbSummaries: Array<{
+      dbName: string;
+      dbType: 'primary' | 'complex' | 'halaqah';
+      projectId: string;
+      studentsCount: number;
+      teachersCount: number;
+      halaqahsCount: number;
+    }> = [];
+
+    await Promise.all(
+      buckets.map(async b => {
+        try {
+          const [cSnap, hSnap, sSnap, tSnap] = await Promise.all([
+            safeGetDocs(collection(b.instance, 'complexes'), 3500),
+            safeGetDocs(collection(b.instance, 'halaqahs'), 3500),
+            safeGetDocs(collection(b.instance, 'students'), 3500),
+            safeGetDocs(collection(b.instance, 'teachers'), 3500)
+          ]);
+          cSnap.forEach(d => {
+            const c = d.data() as QuranComplex;
+            if (c?.id && c.id !== 'complex-main') compMap.set(c.id, { ...compMap.get(c.id), ...c });
+          });
+          hSnap.forEach(d => {
+            const h = d.data() as Halaqah;
+            if (h?.id) halMap.set(h.id, h);
+          });
+          sSnap.forEach(d => {
+            const s = d.data() as Student;
+            if (s?.id) stuMap.set(s.id, s);
+          });
+          tSnap.forEach(d => {
+            const t = d.data() as TeacherAccount;
+            if (t?.id) teachMap.set(t.id, t);
+          });
+          dbSummaries.push({
+            dbName: b.name,
+            dbType: b.type,
+            projectId: b.projectId,
+            studentsCount: sSnap.size,
+            teachersCount: tSnap.size,
+            halaqahsCount: hSnap.size
+          });
+        } catch {}
+      })
+    );
+
+    return {
+      complexes: Array.from(compMap.values()),
+      halaqahs: Array.from(halMap.values()),
+      students: Array.from(stuMap.values()),
+      teachers: Array.from(teachMap.values()),
+      dbSummaries
+    };
+  }
+
+  /**
+   * Supervisor/Developer: Import a separated/secondary Halaqah Firebase DB into the target Complex DB
+   */
+  static async importSecondaryHalaqahDatabase(
+    sourceConfig: DatabaseRegistryFirebaseConfig,
+    targetComplexId: string,
+    onProgress?: (percent: number, detail: string) => void
+  ): Promise<{ halaqahsImported: number; studentsImported: number; teachersImported: number; totalDocs: number }> {
+    const cleanProj = (sourceConfig.projectId || '').trim();
+    const cleanKey = (sourceConfig.apiKey || '').trim();
+    if (!cleanProj || !cleanKey) {
+      throw new Error('معرف مشروع Firebase ومفتاح API للقاعدة الثانوية مطلوبان.');
+    }
+
+    onProgress?.(10, `جاري الاتصال بقاعدة البيانات الثانوية (${cleanProj})...`);
+    const sourceDb = this.getFirestoreFromConfig(sourceConfig, `import_sec_${cleanProj}_${Date.now()}`);
+    const complexes = await this.loadComplexes().catch(() => []);
+    const targetComp = complexes.find(c => c.id === targetComplexId);
+    const targetDb = targetComp ? this.getFirestoreInstanceForComplex(targetComp) : this.getActiveDb();
+    const targetCompName = targetComp?.name || this.activeComplex?.name || 'المجمع القرآني';
+
+    const halSnap = await safeGetDocs(collection(sourceDb, 'halaqahs'), 5000);
+    if (halSnap.empty) {
+      throw new Error('لم يتم العثور على حلقات داخل قاعدة البيانات الثانوية المدخلة.');
+    }
+
+    onProgress?.(30, `جاري استيراد الحلقات (${halSnap.size}) وتعيينها للمجمع...`);
+    let halaqahsImported = 0;
+    let totalDocs = 0;
+    for (const d of halSnap.docs) {
+      const h = d.data() as Halaqah;
+      const cleanH: Halaqah = {
+        ...h,
+        id: d.id || h.id,
+        complexId: targetComplexId,
+        complexName: targetCompName,
+        databaseConfig: undefined,
+        updatedAt: new Date().toISOString()
+      };
+      removeDeletedHalaqahId(cleanH.id);
+      await setDoc(doc(targetDb, 'halaqahs', cleanH.id), cleanFirestoreData(cleanH), { merge: true });
+      halaqahsImported++;
+      totalDocs++;
+    }
+
+    const stdSnap = await safeGetDocs(collection(sourceDb, 'students'), 5000);
+    onProgress?.(55, `جاري استيراد ملفات الطلاب (${stdSnap.size})...`);
+    let studentsImported = 0;
+    for (const d of stdSnap.docs) {
+      const s = d.data() as Student;
+      const cleanS: Student = {
+        ...s,
+        id: d.id || s.id,
+        complexId: targetComplexId
+      };
+      OmranDataService.removeDeletedStudentId(cleanS.id);
+      await setDoc(doc(targetDb, 'students', cleanS.id), cleanFirestoreData(cleanS), { merge: true });
+      studentsImported++;
+      totalDocs++;
+    }
+
+    const teachSnap = await safeGetDocs(collection(sourceDb, 'teachers'), 5000);
+    let teachersImported = 0;
+    for (const d of teachSnap.docs) {
+      const t = d.data() as TeacherAccount;
+      if (isTeacherDeveloper(t)) continue;
+      const nextComplexIds = Array.from(new Set([...(Array.isArray(t.complexIds) ? t.complexIds : []), targetComplexId]));
+      const cleanT: TeacherAccount = {
+        ...t,
+        id: d.id || t.id,
+        complexId: targetComplexId,
+        complexName: targetCompName,
+        complexIds: nextComplexIds
+      };
+      await removeDeletedTeacherId(cleanT.id);
+      await setDoc(doc(targetDb, 'teachers', cleanT.id), cleanFirestoreData(cleanT), { merge: true });
+      teachersImported++;
+      totalDocs++;
+    }
+
+    onProgress?.(80, 'جاري استيراد سجلات الحضور والتقييمات والشهادات...');
+    const extraCols = ['attendance', 'evaluations', 'violations', 'exam_submissions', 'certificates', 'listening_logs'];
+    for (const colName of extraCols) {
+      try {
+        const snap = await safeGetDocs(collection(sourceDb, colName), 5000);
+        for (const d of snap.docs) {
+          const raw = d.data() as any;
+          await setDoc(doc(targetDb, colName, d.id), cleanFirestoreData({ ...raw, complexId: targetComplexId }), { merge: true });
+          totalDocs++;
+        }
+      } catch {}
+    }
+
+    purgeAllLocalDataCaches();
+    broadcastDataUpdate('full-backup-restored', { timestamp: new Date().toISOString() });
+    onProgress?.(100, `اكتمل الاستيراد بنجاح (${halaqahsImported} حلقة، ${studentsImported} طالب).`);
+
+    return { halaqahsImported, studentsImported, teachersImported, totalDocs };
+  }
 }
+
+OmranDataService.initPersistedDatabaseRoutingSync();
 
 /**
  * Ultra-precise timestamp generator with date, hour, minute, second,

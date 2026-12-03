@@ -20,6 +20,7 @@ export interface QuranComplex {
   supervisorTeacherName?: string; // Display name of supervisor teacher
   logoUrl?: string; // شعار المجمع (صورة لا تتجاوز 5 ميجا) - أيقونة التبويب وشعار المنصة
   stampUrl?: string; // ختم المجمع (صورة لا تتجاوز 5 ميجا) - ختم الشهادات والتقارير الرسمية
+  stampEnabled?: boolean; // تفعيل/تعطيل ظهور الختم في الشهادات والتقارير (مقفول تلقائياً ما لم يُفعّل)
   theme?: ComplexThemeConfig; // ألوان وهوية وثيم المنصة الخاصة بالمجمع
   themeColor?: string; // اللون الرئيسي المميز للمجمع
   customCertificateTemplates?: CustomCertificateTemplate[]; // قوالب الشهادات الخاصة بالمجمع
@@ -327,6 +328,7 @@ export interface ComplexPortalConfig {
   registrationDeadline?: string | null; // تاريخ ووقت إغلاق التسجيل (ISO string)
   isRegistrationClosedManually?: boolean; // إغلاق يدوي فوري من قِبل المشرف
   closedMessage?: string; // رسالة مخصصة تظهر للطلاب عند إغلاق الرابط
+  customSlug?: string; // رابط/معرّف مخصص لبوابة المجمع
 
   updatedAt?: string;
 }
@@ -570,6 +572,7 @@ export interface Halaqah {
   meetingCreatedAt?: string; // تاريخ إنشاء وتفعيل الاجتماع
   meetingCreatedBy?: string; // الحساب أو المعلم الذي أنشأ الاجتماع
   reviewLinks?: HalaqahReviewLink[]; // روابط المراجعة الإضافية للحلقة الأونلاين
+  databaseConfig?: QuranComplex['databaseConfig']; // إعدادات قاعدة بيانات مستقلة في حال فصل الحلقة
   updatedAt?: string; // تاريخ آخر تحديث
 }
 
@@ -1275,6 +1278,7 @@ export interface AppSettings {
   themeStampUrl?: string; // ختم المجمع العام
   logoUrl?: string;
   stampUrl?: string;
+  stampEnabled?: boolean;
   theme?: ComplexThemeConfig; // هوية وألوان وثيم المنصة
   newPagePoints?: number; // نقاط كل وجه جديد
   reviewPagePoints?: number; // نقاط كل وجه مراجعة
@@ -2083,9 +2087,16 @@ export const GOOGLE_GEMINI_MODELS: GoogleAIModelOption[] = [
 export interface AIGroupKeyAllocation {
   id: string;
   name: string; // e.g. "مفتاح مشرفي المجمع", "مفتاح المعلمين"
+  scopeType?: 'person' | 'halaqah' | 'complex' | 'role';
   targetRole: 'supervisors' | 'teachers' | 'public_placement' | 'assistant' | 'custom_group';
   assignedTeacherIds?: string[]; // IDs of specific teachers or supervisors
+  assignedTeacherNames?: string[];
+  halaqahId?: string;
+  assignedHalaqahIds?: string[];
+  halaqahName?: string;
   complexId?: string; // Optional isolation to specific complex
+  complexName?: string;
+  strictIsolation?: boolean;
   apiKey: string;
   model: string;
   isEnabled: boolean;
@@ -2213,3 +2224,57 @@ export const DEFAULT_STORE_SETTINGS: StoreSettings = {
   closedMessage: 'المتجر مغلق حالياً بأمر المشرف - تابع الحفظ والاجتهاد لجمع النقاط حتى يفتح المتجر من جديد!',
   updatedAt: new Date().toISOString()
 };
+
+export interface DatabaseRegistryFirebaseConfig {
+  projectId: string;
+  apiKey: string;
+  authDomain?: string;
+  storageBucket?: string;
+  appId?: string;
+  databaseId?: string;
+  connectedEmail?: string;
+}
+
+export interface DatabaseRegistryEntry {
+  id: string;
+  type: 'primary' | 'complex' | 'halaqah';
+  targetId: string;
+  targetName: string;
+  complexId?: string;
+  complexName?: string;
+  mosqueName?: string;
+  slug?: string;
+  firebaseConfig: DatabaseRegistryFirebaseConfig;
+  migratedAt?: string;
+  updatedAt?: string;
+}
+
+export interface DatabaseRegistryState {
+  primary?: DatabaseRegistryEntry;
+  complexes: DatabaseRegistryEntry[];
+  halaqahs: DatabaseRegistryEntry[];
+  updatedAt: string;
+}
+
+export interface DatabaseQuotaStats {
+  id: string;
+  name: string;
+  type: 'primary' | 'complex' | 'halaqah';
+  projectId: string;
+  databaseId: string;
+  connectedEmail?: string;
+  totalDocs: number;
+  collectionCounts: Record<string, number>;
+  estimatedBytes: number;
+  estimatedMB: number;
+  storageLimitMB: number; // Spark Free Limit: 1024 MB (1 GiB)
+  remainingMB: number;
+  storagePercent: number;
+  dailyReadLimit: number; // Spark Free Limit: 50,000 reads/day
+  dailyWriteLimit: number; // Spark Free Limit: 20,000 writes/day
+  dailyDeleteLimit: number; // Spark Free Limit: 20,000 deletes/day
+  status: 'online' | 'error';
+  errorMessage?: string;
+  lastCheckedAt: string;
+}
+

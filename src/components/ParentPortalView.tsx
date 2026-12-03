@@ -5741,19 +5741,12 @@ export const ParentPortalView: React.FC<ParentPortalViewProps> = ({
                         <span className="font-bold" style={{ color: themeText }}>{selectedCertificateForView.teacherName || settings.teacherName || 'الشيخ المعلم'}</span>
                       </div>
 
-                      <div className="flex items-center gap-1.5 font-bold" style={{ color: resolvedLight.accentInk }}>
-                        {resolvedComplex?.stampUrl ? (
-                          <div className="flex items-center gap-2">
-                            <img src={resolvedComplex.stampUrl} alt="ختم المجمع" className="w-10 h-10 object-contain rounded-full shadow-md" />
-                            <span>ختم معتمد • {displayComplexName}</span>
-                          </div>
-                        ) : (
-                          <div className="flex items-center gap-1.5">
-                            <Award className="w-4 h-4" />
-                            <span>معتمد رسمياً • {displayComplexName}</span>
-                          </div>
-                        )}
-                      </div>
+                      {resolvedComplex?.stampEnabled === true && resolvedComplex?.stampUrl && (
+                        <div className="flex items-center gap-2 font-bold" style={{ color: resolvedLight.accentInk }}>
+                          <img src={resolvedComplex.stampUrl} alt="ختم المجمع" className="w-10 h-10 object-contain rounded-full shadow-md" />
+                          <span>ختم معتمد • {displayComplexName}</span>
+                        </div>
+                      )}
 
                       <div className="text-left">
                         <span className="block text-[10px]" style={{ color: themeSubtext }}>تاريخ الإصدار:</span>

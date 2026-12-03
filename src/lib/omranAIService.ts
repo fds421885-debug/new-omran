@@ -35,6 +35,7 @@ export interface GenerateContentOptions {
   role?: 'supervisors' | 'teachers' | 'public_placement' | 'assistant' | 'developer';
   userId?: string;
   complexId?: string;
+  halaqahId?: string;
   modelOverride?: string;
   temperature?: number;
   maxOutputTokens?: number;
@@ -389,7 +390,8 @@ export class OmranAIService {
    */
   static async testApiKeyAndModel(
     apiKey: string,
-    modelName: string
+    modelName: string,
+    isScopedTest: boolean = false
   ): Promise<{
     success: boolean;
     latencyMs: number;
@@ -415,7 +417,7 @@ export class OmranAIService {
       const serverRes = await fetch(ApiConfig.getEndpoint('/api/gemini/test-key'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ apiKey: cleanKey, model: cleanModel })
+        body: JSON.stringify({ apiKey: cleanKey, model: cleanModel, isScopedTest })
       });
       const latencyMs = Math.round(performance.now() - startTime);
       if (serverRes.ok) {
@@ -453,18 +455,22 @@ export class OmranAIService {
   }
 
   /**
-   * Resolve which API key and model to use based on the user's role and ID
+   * Resolve which API key and model to use based strictly on person, halaqah, complex, or role.
+   * Strict isolation: if any scoped allocation or group policy matches, NEVER fall back to Master Key.
    */
   static async resolveKeyAndModel(options: {
     role?: 'supervisors' | 'teachers' | 'public_placement' | 'assistant' | 'developer';
     userId?: string;
     complexId?: string;
+    halaqahId?: string;
     requestedModel?: string;
   }): Promise<{
     apiKey: string;
     model: string;
     source: 'master' | 'group' | 'custom' | 'none';
     isAllowed: boolean;
+    strictKeyOnly: boolean;
+    matchedRuleName?: string;
     failureReason?: string;
   }> {
     const config = await this.loadConfig();
@@ -473,14 +479,89 @@ export class OmranAIService {
     // Developer always has full master key access
     if (role === 'developer') {
       return {
-        apiKey: config.masterApiKey,
-        model: options.requestedModel || config.masterModel || 'gemini-3.8-flash',
+        apiKey: (config.masterApiKey || '').trim(),
+        model: sanitizeGeminiModelName(options.requestedModel || config.masterModel || 'gemini-3.8-flash'),
         source: 'master',
-        isAllowed: true
+        isAllowed: true,
+        strictKeyOnly: false
       };
     }
 
-    // Check role policy
+    const allocations = Array.isArray(config.groupAllocations) ? config.groupAllocations : [];
+
+    // Helper for enforcing strict isolation when a dedicated allocation rule applies
+    const evaluateStrictRule = (rule: AIGroupKeyAllocation, scopeLabel: string) => {
+      const ruleKey = (rule.apiKey || '').trim();
+      const ruleModel = sanitizeGeminiModelName(options.requestedModel || rule.model || config.masterModel || 'gemini-3.8-flash');
+      if (!rule.isEnabled) {
+        return {
+          apiKey: '',
+          model: ruleModel,
+          source: 'group' as const,
+          isAllowed: false,
+          strictKeyOnly: true,
+          matchedRuleName: rule.name,
+          failureReason: `تم عزل مفتاح الذكاء الاصطناعي (${rule.name} - ${scopeLabel}) وهو معطل حالياً، ولا يتم الرجوع للمفتاح الرئيسي حفاظاً على عزل المفاتيح.`
+        };
+      }
+      if (!ruleKey) {
+        return {
+          apiKey: '',
+          model: ruleModel,
+          source: 'group' as const,
+          isAllowed: false,
+          strictKeyOnly: true,
+          matchedRuleName: rule.name,
+          failureReason: `تم تخصيص قاعدة (${rule.name} - ${scopeLabel}) دون إدخال مفتاح API صالح، ولا يتم الرجوع للمفتاح الرئيسي حفاظاً على العزل.`
+        };
+      }
+      return {
+        apiKey: ruleKey,
+        model: ruleModel,
+        source: 'group' as const,
+        isAllowed: true,
+        strictKeyOnly: true,
+        matchedRuleName: rule.name
+      };
+    };
+
+    // Priority 1: Person-specific strict key rule (userId)
+    if (options.userId) {
+      const personRule = allocations.find(g => {
+        const isPersonScope = g.scopeType === 'person' || (!g.scopeType && Array.isArray(g.assignedTeacherIds) && g.assignedTeacherIds.length > 0);
+        return isPersonScope && Array.isArray(g.assignedTeacherIds) && g.assignedTeacherIds.includes(options.userId!);
+      });
+      if (personRule) {
+        return evaluateStrictRule(personRule, 'تخصيص شخصي');
+      }
+    }
+
+    // Priority 2: Halaqah-specific strict key rule (halaqahId)
+    if (options.halaqahId && options.halaqahId !== 'all') {
+      const halaqahRule = allocations.find(g => {
+        const isHalaqahScope = g.scopeType === 'halaqah' || Boolean(g.halaqahId) || (Array.isArray(g.assignedHalaqahIds) && g.assignedHalaqahIds.length > 0);
+        if (!isHalaqahScope) return false;
+        return g.halaqahId === options.halaqahId || (Array.isArray(g.assignedHalaqahIds) && g.assignedHalaqahIds.includes(options.halaqahId!));
+      });
+      if (halaqahRule) {
+        return evaluateStrictRule(halaqahRule, 'تخصيص حلقة');
+      }
+    }
+
+    // Priority 3: Complex-specific strict key rule (complexId)
+    if (options.complexId && options.complexId !== 'all') {
+      const complexRule = allocations.find(g => {
+        const isComplexScope =
+          g.scopeType === 'complex' ||
+          (!g.scopeType && g.targetRole === 'custom_group' && Boolean(g.complexId));
+        return isComplexScope && g.complexId === options.complexId;
+      });
+      if (complexRule) {
+        return evaluateStrictRule(complexRule, 'تخصيص مجمع');
+      }
+    }
+
+    // Priority 4: Role-level policy & role-scoped allocation
     const policyKey =
       role === 'supervisors'
         ? 'supervisors'
@@ -495,77 +576,71 @@ export class OmranAIService {
     if (policy === 'disabled') {
       return {
         apiKey: '',
-        model: config.masterModel || 'gemini-3.8-flash',
+        model: sanitizeGeminiModelName(config.masterModel || 'gemini-3.8-flash'),
         source: 'none',
         isAllowed: false,
+        strictKeyOnly: true,
         failureReason: 'تم تعطيل صلاحية استخدام الذكاء الاصطناعي لهذه الفئة من قبل مبرمج المنظومة.'
       };
     }
 
-    // If group policy is chosen, check if a dedicated key is mapped for this role or user
-    if (policy === 'group' && Array.isArray(config.groupAllocations)) {
-      // 1. Look for user-specific key
-      if (options.userId) {
-        const userGroup = config.groupAllocations.find(
-          g =>
-            g.isEnabled &&
-            Array.isArray(g.assignedTeacherIds) &&
-            g.assignedTeacherIds.includes(options.userId!)
-        );
-        if (userGroup && userGroup.apiKey) {
-          return {
-            apiKey: userGroup.apiKey,
-            model: options.requestedModel || userGroup.model || config.masterModel,
-            source: 'group',
-            isAllowed: true
-          };
-        }
-      }
+    const matchingRoleRule = allocations.find(g => {
+      const isRoleScope = !g.scopeType || g.scopeType === 'role';
+      if (!isRoleScope) return false;
+      if (g.targetRole !== role) return false;
+      if (Array.isArray(g.assignedTeacherIds) && g.assignedTeacherIds.length > 0) return false;
+      if (g.halaqahId || (Array.isArray(g.assignedHalaqahIds) && g.assignedHalaqahIds.length > 0)) return false;
+      if (g.complexId && options.complexId && g.complexId !== options.complexId) return false;
+      return true;
+    });
 
-      // 2. Look for role-specific group key
-      const roleGroup = config.groupAllocations.find(
-        g => g.isEnabled && g.targetRole === role && g.apiKey
-      );
-      if (roleGroup && roleGroup.apiKey) {
-        return {
-          apiKey: roleGroup.apiKey,
-          model: options.requestedModel || roleGroup.model || config.masterModel,
-          source: 'group',
-          isAllowed: true
-        };
-      }
+    if (matchingRoleRule) {
+      return evaluateStrictRule(matchingRoleRule, 'تخصيص فئة');
     }
 
-    // Default: use Master Key
+    if (policy === 'group') {
+      return {
+        apiKey: '',
+        model: sanitizeGeminiModelName(options.requestedModel || config.masterModel || 'gemini-3.8-flash'),
+        source: 'none',
+        isAllowed: false,
+        strictKeyOnly: true,
+        failureReason: 'سياسة هذه الفئة مضبوطة على المفتاح المخصص (Group Key) ولا يوجد مفتاح مفعل لها حالياً، ولضمان العزل لا يتم استخدام المفتاح الرئيسي.'
+      };
+    }
+
+    // Default: use Master Key (only when policy === 'master' and no scoped rule matched)
     if (!config.isMasterEnabled) {
       return {
         apiKey: '',
-        model: config.masterModel,
+        model: sanitizeGeminiModelName(config.masterModel || 'gemini-3.8-flash'),
         source: 'none',
         isAllowed: false,
+        strictKeyOnly: false,
         failureReason: 'مفتاح الذكاء الاصطناعي الرئيسي للمنصة معطل حالياً بواسطة المبرمج.'
       };
     }
 
     return {
-      apiKey: config.masterApiKey || '',
-      model: options.requestedModel || config.masterModel || 'gemini-3.8-flash',
+      apiKey: (config.masterApiKey || '').trim(),
+      model: sanitizeGeminiModelName(options.requestedModel || config.masterModel || 'gemini-3.8-flash'),
       source: 'master',
-      isAllowed: true
+      isAllowed: true,
+      strictKeyOnly: false
     };
   }
 
   /**
-   * Unified Direct Content Generation
-   * Works 100% on Netlify, static hosting, GitHub Pages, or with a backend server!
+   * Unified Direct Content Generation via server proxy with strict key isolation
    */
   static async generateContent(
     options: GenerateContentOptions
   ): Promise<{ text: string; success: boolean; model: string; error?: string }> {
-    const { apiKey, model, isAllowed, failureReason } = await this.resolveKeyAndModel({
+    const { apiKey, model, isAllowed, strictKeyOnly, failureReason } = await this.resolveKeyAndModel({
       role: options.role,
       userId: options.userId,
       complexId: options.complexId,
+      halaqahId: options.halaqahId,
       requestedModel: options.modelOverride
     });
 
@@ -585,7 +660,8 @@ export class OmranAIService {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          ...(apiKey ? { 'x-gemini-api-key': apiKey } : {})
+          ...(apiKey ? { 'x-gemini-api-key': apiKey } : {}),
+          ...(strictKeyOnly ? { 'x-gemini-strict-key': 'true' } : {})
         },
         body: JSON.stringify({
           prompt: options.prompt,
@@ -593,7 +669,8 @@ export class OmranAIService {
           model,
           temperature: options.temperature,
           maxTokens: options.maxOutputTokens,
-          jsonMode: options.jsonMode
+          jsonMode: options.jsonMode,
+          strictKeyOnly
         })
       });
 

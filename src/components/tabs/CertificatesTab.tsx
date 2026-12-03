@@ -1331,17 +1331,20 @@ export const CertificatesTab: React.FC<CertificatesTabProps> = ({
         ctx.fillText(`المشرف العام: ${sName}`, 260, 920);
       }
 
-      // 9. Complex Official Seal in bottom-left corner
-      let stampDrawn = false;
-      const complexStampToDraw = (activeComplex?.stampUrl || settings?.themeStampUrl || '').trim();
-      if (complexStampToDraw) {
+      // 9. Complex Official Seal in bottom-left corner (ONLY when stamp is explicitly enabled)
+      const rawComplexStamp = (activeComplex?.stampUrl || settings?.themeStampUrl || settings?.stampUrl || '').trim();
+      const isStampEnabledForCert = Boolean(
+        rawComplexStamp &&
+        (activeComplex ? activeComplex.stampEnabled === true : settings?.stampEnabled === true)
+      );
+      if (isStampEnabledForCert) {
         try {
           const sImg = new Image();
           sImg.crossOrigin = 'anonymous';
           await new Promise<void>((resolve, reject) => {
             sImg.onload = () => resolve();
             sImg.onerror = () => reject();
-            sImg.src = complexStampToDraw;
+            sImg.src = rawComplexStamp;
           });
           ctx.save();
           ctx.beginPath();
@@ -1357,26 +1360,9 @@ export const CertificatesTab: React.FC<CertificatesTabProps> = ({
           ctx.beginPath();
           ctx.arc(180, 1050, 55, 0, Math.PI * 2);
           ctx.stroke();
-
-          stampDrawn = true;
         } catch (e) {
-          stampDrawn = false;
+          // Do not render fallback seal when stamp fails or is disabled
         }
-      }
-
-      if (!stampDrawn) {
-        ctx.textAlign = 'center';
-        ctx.fillStyle = certAccentColor;
-        ctx.beginPath();
-        ctx.arc(180, 1050, 55, 0, Math.PI * 2);
-        ctx.fill();
-
-        ctx.fillStyle = activeTemplate.data.id === 'platform_imperial_gold' ? '#ffffff' : (cTheme?.primaryColor || '#064e3b');
-        ctx.font = "bold 15px 'Cairo', sans-serif";
-        const shortComp = complexName.length > 18 ? complexName.substring(0, 18) + '...' : complexName;
-        ctx.fillText(shortComp, 180, 1042);
-        ctx.font = "bold 13px 'Cairo', sans-serif";
-        ctx.fillText('ختم معتمد', 180, 1065);
       }
 
       // 10. Dates (Centered cleanly along the bottom)
@@ -2088,9 +2074,11 @@ ${occasionText}
                   <span>ختم المجمع المعتمد:</span>
                   <span className="font-bold">
                     {activeTemplate.type === 'ready' ? (
-                      <span className="text-emerald-400">
-                        {activeComplex?.stampUrl ? 'ختم رسمي معتمد ✓' : 'ختم معتمد'}
-                      </span>
+                      Boolean((activeComplex?.stampUrl || settings?.themeStampUrl || settings?.stampUrl) && (activeComplex ? activeComplex.stampEnabled === true : settings?.stampEnabled === true)) ? (
+                        <span className="text-emerald-400">مفعّل ويظهر بالشهادة ✓</span>
+                      ) : (
+                        <span className="text-slate-300">مقفول (لا يظهر بالشهادة)</span>
+                      )
                     ) : (
                       <span className="text-amber-300">بدون ختم (نموذج خاص)</span>
                     )}
@@ -3298,20 +3286,17 @@ ${occasionText}
                           <div className="flex items-center justify-between text-[10px] sm:text-[11px] px-2 opacity-80" style={{ color: activeTemplate.data.textColor }}>
                             <span>تاريخ الإصدار: {todayArabic}</span>
 
-                            {/* Official Seal badge on ready-made */}
-                            <div className="flex items-center gap-1.5 font-bold" style={{ color: activeTemplate.data.accentColor }}>
-                              {activeComplex?.stampUrl ? (
-                                <div className="flex items-center gap-2">
-                                  <img src={activeComplex.stampUrl} alt="ختم المجمع" className="w-9 h-9 object-contain rounded-full shadow-sm" />
-                                  <span>ختم معتمد • {complexName}</span>
-                                </div>
-                              ) : (
-                                <div className="flex items-center gap-1.5">
-                                  <Award className="w-4 h-4" />
-                                  <span>معتمد رسمياً • {complexName}</span>
-                                </div>
-                              )}
-                            </div>
+                            {/* Official Seal badge on ready-made ONLY when stamp is enabled */}
+                            {Boolean((activeComplex?.stampUrl || settings?.themeStampUrl || settings?.stampUrl) && (activeComplex ? activeComplex.stampEnabled === true : settings?.stampEnabled === true)) && (
+                              <div className="flex items-center gap-2 font-bold" style={{ color: activeTemplate.data.accentColor }}>
+                                <img
+                                  src={(activeComplex?.stampUrl || settings?.themeStampUrl || settings?.stampUrl) as string}
+                                  alt="ختم المجمع"
+                                  className="w-9 h-9 object-contain rounded-full shadow-sm"
+                                />
+                                <span>ختم معتمد • {complexName}</span>
+                              </div>
+                            )}
 
                             <span>الموافق: {todayGregorian}</span>
                           </div>

@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   BookOpen,
   Award,
@@ -21,7 +22,7 @@ import {
   ExternalLink,
   Loader2
 } from 'lucide-react';
-import { Student, AttendanceRecord, StudentEvaluation, AppSettings, getStudentParentPhone, QuranComplex, LibraryDocument } from '../../types';
+import { Student, AttendanceRecord, StudentEvaluation, AppSettings, getStudentParentPhone, QuranComplex, LibraryDocument, Halaqah } from '../../types';
 import { getSurahInfo } from '../../data/quranData';
 import { calculateStudentCompletedPages } from '../../data/quranPagesData';
 import { hexToRgb, resolveLightTheme, darkenHex, getContrastTextColor, getRelativeLuminance } from '../../lib/themeUtils';
@@ -346,6 +347,7 @@ interface PrintableQuranicReportProps {
   onClose: () => void;
   documentType: ReportDocumentType;
   students: Student[];
+  halaqahs?: Halaqah[];
   selectedStudent?: Student;
   selectedStudentIds?: string[];
   customFields?: CustomReportFields;
@@ -380,6 +382,7 @@ export const PrintableQuranicReport: React.FC<PrintableQuranicReportProps> = ({
   onClose,
   documentType,
   students,
+  halaqahs = [],
   selectedStudent,
   selectedStudentIds = [],
   customFields = {
@@ -414,13 +417,29 @@ export const PrintableQuranicReport: React.FC<PrintableQuranicReportProps> = ({
   const docCardBg = `rgba(${hexToRgb(docPrimary)}, 0.05)`;
   const docCardGold = `rgba(${hexToRgb(docAccent)}, 0.08)`;
   const effectiveLogoUrl = (complex?.logoUrl || settings?.themeLogoUrl || '').trim();
-  const effectiveStampUrl = (complex?.stampUrl || settings?.themeStampUrl || '').trim();
+  const effectiveStampUrl = (complex?.stampUrl || settings?.themeStampUrl || settings?.stampUrl || '').trim();
+  const isStampActive = Boolean(
+    effectiveStampUrl &&
+    (complex ? complex.stampEnabled === true : settings?.stampEnabled === true)
+  );
   const displayComplexName = complex?.name || settings?.complexName || 'مجمع تحفيظ القرآن الكريم';
   const complexInitial = displayComplexName.replace(/^(مجمع|مراكز|حلقات|جمعية)\s+/i, '').trim().charAt(0) || 'ق';
   const [logoFailed, setLogoFailed] = useState(false);
   const [stampFailed, setStampFailed] = useState(false);
   const [isSavingToLibrary, setIsSavingToLibrary] = useState(false);
   const [librarySaveNotice, setLibrarySaveNotice] = useState<{ type: 'success' | 'error'; text: string; url?: string } | null>(null);
+
+  const resolveStudentHalaqahName = (std?: Student): string => {
+    if (std) {
+      const matched = std.halaqahId ? halaqahs.find(h => h.id === std.halaqahId)?.name : undefined;
+      if (matched && matched.trim()) return matched.trim();
+      if (std.halaqahName && std.halaqahName.trim() && std.halaqahName.trim() !== 'الحلقة القرآنية') {
+        return std.halaqahName.trim();
+      }
+    }
+    if (halaqahs.length === 1 && halaqahs[0]?.name) return halaqahs[0].name;
+    return settings.halaqahName || 'غير محددة';
+  };
 
   React.useEffect(() => {
     setLogoFailed(false);
@@ -444,7 +463,9 @@ export const PrintableQuranicReport: React.FC<PrintableQuranicReportProps> = ({
     setIsSavingToLibrary(true);
     setLibrarySaveNotice(null);
     try {
-      const halaqahNameVal = selectedStudent?.halaqahName || settings.halaqahName || 'الحلقة القرآنية';
+      const halaqahNameVal = selectedStudent
+        ? resolveStudentHalaqahName(selectedStudent)
+        : (halaqahs.length === 1 ? halaqahs[0].name : (settings.halaqahName || 'حلقات المجمع'));
       const isAttendanceDoc = documentType === 'attendance';
 
       const docTitle =
@@ -999,8 +1020,23 @@ export const PrintableQuranicReport: React.FC<PrintableQuranicReportProps> = ({
     ? students.filter(s => selectedStudentIds.includes(s.id))
     : students;
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-md p-2 sm:p-4 overflow-y-auto no-print-overlay">
+  const uniqueBatchHalaqahNames = Array.from(
+    new Set(
+      targetStudents
+        .map(s => resolveStudentHalaqahName(s))
+        .filter(n => n && n !== 'غير محددة')
+    )
+  );
+  const headerHalaqahName = documentType === 'individual' && student
+    ? resolveStudentHalaqahName(student)
+    : uniqueBatchHalaqahNames.length === 1
+    ? uniqueBatchHalaqahNames[0]
+    : uniqueBatchHalaqahNames.length > 1
+    ? `جميع حلقات المجمع (${uniqueBatchHalaqahNames.length} حلقات)`
+    : resolveStudentHalaqahName(student);
+
+  const modalContent = (
+    <div className="fixed inset-0 z-[10050] flex items-center justify-center bg-black/75 backdrop-blur-md p-2 sm:p-4 overflow-y-auto no-print-overlay">
       <div
         className="border-2 border-b-4 rounded-3xl w-full max-w-4xl max-h-[94vh] flex flex-col shadow-2xl overflow-hidden text-right"
         style={{
@@ -1193,7 +1229,7 @@ export const PrintableQuranicReport: React.FC<PrintableQuranicReportProps> = ({
                     </div>
                   </div>
                   <p className="org-sub font-bold text-slate-800">
-                    حلقة: <span className="font-black" style={{ color: docPrimary }}>{settings.halaqahName || 'الحلقة القرآنية'}</span>
+                    حلقة: <span className="font-black" style={{ color: docPrimary }}>{headerHalaqahName}</span>
                   </p>
                   <p className="org-sub text-slate-700">
                     المعلم المشرف: فضيلة الشيخ / <span className="font-bold" style={{ color: docPrimary }}>{teacherName || settings.teacherName}</span>
@@ -1282,7 +1318,7 @@ export const PrintableQuranicReport: React.FC<PrintableQuranicReportProps> = ({
 
                     <div className="stat-card-gold">
                       <span className="stat-lbl">رصيد النقاط المحققة:</span>
-                      <span className="stat-num" style={{ color: docAccent }}>{student.points || 0}</span>
+                      <span className="stat-num" style={{ color: docAccent }}>{Math.round((Number(student.points) || 0) * 100) / 100}</span>
                       <span className="stat-sub">نقطة في معايير التميز</span>
                     </div>
                   </div>
@@ -1419,7 +1455,14 @@ export const PrintableQuranicReport: React.FC<PrintableQuranicReportProps> = ({
                         return (
                           <tr key={std.id}>
                             <td style={{ textAlign: 'center', fontWeight: 'bold', fontFamily: 'monospace' }}>{idx + 1}</td>
-                            <td style={{ fontWeight: 'bold', color: docPrimary }}>{std.name}</td>
+                            <td style={{ fontWeight: 'bold', color: docPrimary }}>
+                              <span>{std.name}</span>
+                              {uniqueBatchHalaqahNames.length > 1 && (
+                                <span style={{ display: 'block', fontSize: '6.5pt', color: '#64748b', fontWeight: 'normal' }}>
+                                  {resolveStudentHalaqahName(std)}
+                                </span>
+                              )}
+                            </td>
                             {customFields.includeParentPhone && (
                               <td style={{ textAlign: 'center', fontFamily: 'monospace', fontWeight: 'bold' }} dir="ltr">
                                 {getStudentParentPhone(std) || '—'}
@@ -1522,35 +1565,26 @@ export const PrintableQuranicReport: React.FC<PrintableQuranicReportProps> = ({
                   </p>
                 </div>
 
-                {/* Bottom Left: Official Stamp or Seal Badge */}
-                <div
-                  className="seal-badge"
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    border: `1.5px double ${docAccent}`,
-                    backgroundColor: docCardGold
-                  }}
-                >
-                  {effectiveStampUrl && !stampFailed ? (
+                {/* Bottom Left: Official Stamp ONLY when explicitly enabled */}
+                {isStampActive && !stampFailed && (
+                  <div
+                    className="seal-badge"
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      border: `1.5px double ${docAccent}`,
+                      backgroundColor: docCardGold
+                    }}
+                  >
                     <img
                       src={effectiveStampUrl}
                       alt="ختم المجمع"
                       onError={() => setStampFailed(true)}
                       style={{ width: '56px', height: '56px', objectFit: 'contain', borderRadius: '50%' }}
                     />
-                  ) : (
-                    <div className="flex flex-col items-center justify-center p-1 text-center">
-                      <span style={{ fontSize: '8pt', color: docAccent, fontWeight: '900', lineHeight: 1.1 }}>
-                        ختم معتمد
-                      </span>
-                      <span style={{ fontSize: '6pt', color: docPrimary, fontWeight: 'bold', marginTop: '1px' }}>
-                        {complexInitial}
-                      </span>
-                    </div>
-                  )}
-                </div>
+                  </div>
+                )}
               </div>
 
               {/* 4. FOOTER VERSE */}
@@ -1564,4 +1598,6 @@ export const PrintableQuranicReport: React.FC<PrintableQuranicReportProps> = ({
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modalContent, document.body) : modalContent;
 };

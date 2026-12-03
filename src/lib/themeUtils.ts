@@ -240,6 +240,7 @@ export interface ResolvedComplexTheme {
   text: string;
   subtext: string;
   inputBg: string;
+  bgAlt: string;
   isDark: boolean;
 }
 
@@ -336,6 +337,12 @@ export function resolveLightTheme(theme?: ComplexThemeConfig | null): ResolvedCo
     ? '#F8FAFC'
     : bg;
 
+  const bgAlt = isDarkCard
+    ? lightenHex(card, 0.05)
+    : bg.toLowerCase() === card.toLowerCase()
+    ? '#F8FAFC'
+    : lightenHex(bg, 0.35);
+
   return {
     bg,
     primary,
@@ -353,6 +360,7 @@ export function resolveLightTheme(theme?: ComplexThemeConfig | null): ResolvedCo
     text,
     subtext,
     inputBg,
+    bgAlt,
     isDark: isDarkBg || isDarkCard || isDarkPrimary
   };
 }

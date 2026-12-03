@@ -617,11 +617,15 @@ export function sanitizeGeminiModelName(modelName?: string): string {
   return modelName.trim();
 }
 
-function getCandidateGeminiKeys(clientKey?: string): string[] {
+function getCandidateGeminiKeys(clientKey?: string, strictKeyOnly: boolean = false): string[] {
+  const trimmedClient = (clientKey || "").trim();
+  if (strictKeyOnly) {
+    return trimmedClient ? [trimmedClient] : [];
+  }
   const rawKeys = [
-    process.env.GEMINI_API_KEY,
+    trimmedClient,
     dynamicMasterApiKey,
-    clientKey,
+    process.env.GEMINI_API_KEY,
   ];
   const uniqueKeys: string[] = [];
   for (const k of rawKeys) {
@@ -633,8 +637,8 @@ function getCandidateGeminiKeys(clientKey?: string): string[] {
   return uniqueKeys;
 }
 
-function getEffectiveGenAI(clientKey?: string): GoogleGenAI {
-  const effectiveKey = getCandidateGeminiKeys(clientKey)[0] || "";
+function getEffectiveGenAI(clientKey?: string, strictKeyOnly: boolean = false): GoogleGenAI {
+  const effectiveKey = getCandidateGeminiKeys(clientKey, strictKeyOnly)[0] || "";
 
   return new GoogleGenAI({
     apiKey: effectiveKey,
@@ -646,12 +650,20 @@ function getEffectiveGenAI(clientKey?: string): GoogleGenAI {
   });
 }
 
-const ai = getEffectiveGenAI();
+function getRequestGeminiParams(req?: any): { clientKey?: string; strictKeyOnly: boolean } {
+  const headerKey = req?.headers?.["x-gemini-api-key"] as string | undefined;
+  const authHeader = typeof req?.headers?.authorization === "string"
+    ? req.headers.authorization.replace(/^Bearer\s+/i, "")
+    : undefined;
+  const bodyKey = req?.body?.apiKey as string | undefined;
+  const clientKey = (bodyKey || headerKey || authHeader || "").trim() || undefined;
+  const strictKeyOnly = Boolean(req?.body?.strictKeyOnly || req?.headers?.["x-gemini-strict-key"] === "true");
+  return { clientKey, strictKeyOnly };
+}
 
 function hasServerGeminiKey(req?: any): boolean {
-  const headerKey = req?.headers?.["x-gemini-api-key"] as string | undefined;
-  const bodyKey = req?.body?.apiKey as string | undefined;
-  return getCandidateGeminiKeys(bodyKey || headerKey).length > 0;
+  const { clientKey, strictKeyOnly } = getRequestGeminiParams(req);
+  return getCandidateGeminiKeys(clientKey, strictKeyOnly).length > 0;
 }
 
 // Endpoint to sync the Master API Key and Model configured in Developer Backup Tab
@@ -675,7 +687,7 @@ app.post("/api/gemini/sync-config", (req, res) => {
 app.post("/api/gemini/test-key", async (req, res) => {
   const startTime = Date.now();
   try {
-    const { apiKey, model } = req.body;
+    const { apiKey, model, isScopedTest = false } = req.body;
     const cleanKey = (apiKey || "").trim() || getCandidateGeminiKeys()[0] || "";
     const cleanModel = sanitizeGeminiModelName(model || dynamicMasterModel || "gemini-3.8-flash");
 
@@ -707,10 +719,12 @@ app.post("/api/gemini/test-key", async (req, res) => {
     const latencyMs = Date.now() - startTime;
     const responseText = response?.text?.trim() || "تم الاتصال بنجاح بمنظومة عمران القرآنية";
 
-    if ((apiKey || "").trim()) {
-      dynamicMasterApiKey = cleanKey;
+    if (!isScopedTest) {
+      if ((apiKey || "").trim()) {
+        dynamicMasterApiKey = cleanKey;
+      }
+      dynamicMasterModel = cleanModel;
     }
-    dynamicMasterModel = cleanModel;
 
     return res.json({
       success: true,
@@ -739,21 +753,29 @@ app.post("/api/gemini/generate", async (req, res) => {
       temperature = 0.7,
       jsonMode = false,
       apiKey = "",
+      strictKeyOnly = false,
     } = req.body || {};
 
     const headerKey = (req.headers["x-gemini-api-key"] as string) || "";
-    const candidateKeys = getCandidateGeminiKeys(apiKey || headerKey);
+    const isStrict = Boolean(strictKeyOnly || req.headers["x-gemini-strict-key"] === "true");
+    const candidateKeys = getCandidateGeminiKeys(apiKey || headerKey, isStrict);
     if (!prompt || candidateKeys.length === 0) {
-      return res.status(400).json({ error: "تعذر تنفيذ الطلب لعدم توفر النص أو مفتاح الخدمة" });
+      return res.status(400).json({
+        error: isStrict
+          ? "المفتاح المخصص لهذه الجهة غير متوفر أو معطل حالياً — لم يتم الرجوع للمفتاح الرئيسي حفاظاً على عزل المفاتيح."
+          : "تعذر تنفيذ الطلب لعدم توفر النص أو مفتاح الخدمة",
+      });
     }
 
     const preferredModel = sanitizeGeminiModelName(model || dynamicMasterModel || "gemini-3.8-flash");
-    const candidateModels = Array.from(new Set([
-      preferredModel,
-      "gemini-3.8-flash",
-      "gemini-3.1-flash-lite",
-      "gemini-flash-latest",
-    ]));
+    const candidateModels = isStrict
+      ? [preferredModel]
+      : Array.from(new Set([
+          preferredModel,
+          "gemini-3.8-flash",
+          "gemini-3.1-flash-lite",
+          "gemini-flash-latest",
+        ]));
 
     let lastError = "";
     for (const key of candidateKeys) {
@@ -795,9 +817,10 @@ app.post("/api/gemini/generate", async (req, res) => {
 });
 
 // Helper to call Gemini with robust multi-key & multi-model fallback cascade
-async function generateGeminiContentWithFallback(aiInstance: GoogleGenAI | null, contents: any, config?: any): Promise<string> {
+async function generateGeminiContentWithFallback(aiInstance: GoogleGenAI | null, contents: any, config?: any, clientKey?: string, strictKeyOnly: boolean = false): Promise<string> {
   const models = ["gemini-3.8-flash", "gemini-3.1-flash-lite", "gemini-flash-latest"];
-  const candidateKeys = getCandidateGeminiKeys();
+  const candidateKeys = getCandidateGeminiKeys(clientKey, strictKeyOnly);
+  if (strictKeyOnly && candidateKeys.length === 0) return "";
   const clients: GoogleGenAI[] = candidateKeys.length > 0
     ? candidateKeys.map((k) => new GoogleGenAI({
         apiKey: k,
@@ -976,9 +999,9 @@ app.post("/api/gemini/generate-plan", async (req, res) => {
   "estimatedDaysToFinishJuz": 30
 }`;
 
-    const aiText = await generateGeminiContentWithFallback(ai, prompt, {
+    const aiText = await generateGeminiContentWithFallback(null, prompt, {
       responseMimeType: "application/json",
-    });
+    }, (req.headers["x-gemini-api-key"] as string) || req.body?.apiKey, Boolean(req.body?.strictKeyOnly || req.headers["x-gemini-strict-key"] === "true"));
 
     if (aiText) {
       try {
@@ -1032,7 +1055,7 @@ app.post("/api/gemini/evaluate-progress", async (req, res) => {
       : 1.0;
     const computedTomorrow = calculatePortionFromPace(curEndSurah, advanceStartAyah, pace);
 
-    if (!process.env.GEMINI_API_KEY) {
+    if (!hasServerGeminiKey(req)) {
       return res.json({
         feedback: {
           studentProgressStatus: "منتظم",
@@ -1087,9 +1110,9 @@ app.post("/api/gemini/evaluate-progress", async (req, res) => {
   }
 }`;
 
-    const aiText = await generateGeminiContentWithFallback(ai, prompt, {
+    const aiText = await generateGeminiContentWithFallback(null, prompt, {
       responseMimeType: "application/json",
-    });
+    }, (req.headers["x-gemini-api-key"] as string) || req.body?.apiKey, Boolean(req.body?.strictKeyOnly || req.headers["x-gemini-strict-key"] === "true"));
 
     if (aiText) {
       try {
@@ -1152,7 +1175,7 @@ app.post("/api/gemini/analyze-monthly-progression", async (req, res) => {
     const isExcelling = avgScore >= 8.5 && errorsCount <= 1 && evaluations.length >= 5;
     const recommendedPace = isExcelling ? Math.min(3.0, safePace + 0.5) : safePace;
 
-    if (process.env.GEMINI_API_KEY && evaluations.length >= 3) {
+    if (hasServerGeminiKey(req) && evaluations.length >= 3) {
       const prompt = `أنت المستشار القرآني والتربوي الأول في «منظومة عمران القرآنية».
 مهمتك: تقييم مسار الطالب بعد شهر / عدة جلسات تسميع منتظمة وتحديد هل يستحق ترقية ورده اليومي بمقدار (نصف وجه إضافي):
 - اسم الطالب: ${student?.name} (المستوى: ${student?.level || 'متوسط'})
@@ -1175,7 +1198,8 @@ app.post("/api/gemini/analyze-monthly-progression", async (req, res) => {
   "pedagogicalAdvice": "نصيحة وتوجيه تربوي للشيخ وولي الأمر"
 }`;
 
-      const aiText = await generateGeminiContentWithFallback(ai, prompt, { responseMimeType: "application/json" });
+      const { clientKey, strictKeyOnly } = getRequestGeminiParams(req);
+      const aiText = await generateGeminiContentWithFallback(null, prompt, { responseMimeType: "application/json" }, clientKey, strictKeyOnly);
       if (aiText) {
         try {
           const parsed = JSON.parse(aiText);
@@ -1386,7 +1410,7 @@ app.post("/api/gemini/dynamic-placement-turn", async (req, res) => {
     };
 
     // If Gemini API is available and key set, attempt dynamic generative interview turn
-    if (process.env.GEMINI_API_KEY) {
+    if (hasServerGeminiKey(req)) {
       const prompt = `أنت «المساعد القرآني والتربوي الذكي لتسكين وتوجيه الطلاب» في مجمع «${complexName || "القرآني"}».
 مهمتك: إجراء مقابلة حوارية تفاعلية لتحديد المستوى والتسكين مع الطالب.
 
@@ -1437,7 +1461,8 @@ ${(chatHistory || []).slice(-6).map((m: any) => `${m.sender === 'ai' ? 'المر
   }
 }`;
 
-      const aiText = await generateGeminiContentWithFallback(ai, prompt, { responseMimeType: "application/json" });
+      const { clientKey, strictKeyOnly } = getRequestGeminiParams(req);
+      const aiText = await generateGeminiContentWithFallback(null, prompt, { responseMimeType: "application/json" }, clientKey, strictKeyOnly);
       if (aiText) {
         try {
           const parsed = JSON.parse(aiText);
@@ -1617,7 +1642,8 @@ ${(evaluationsHistory || []).slice(0, 3).map((h: any) => `- تاريخ ${h.date}
   "rationale": "شرح تربوي دقيق لسبب وضع هذه الخطة وكيف تراعي التثبيت وزمن وتطور الطالب"
 }`;
 
-      const aiText = await generateGeminiContentWithFallback(ai, prompt, { responseMimeType: "application/json" });
+      const { clientKey, strictKeyOnly } = getRequestGeminiParams(req);
+      const aiText = await generateGeminiContentWithFallback(null, prompt, { responseMimeType: "application/json" }, clientKey, strictKeyOnly);
       if (aiText) {
         try {
           const parsed = JSON.parse(aiText);
@@ -1816,7 +1842,7 @@ app.post("/api/gemini/generate-violation-message", async (req, res) => {
 
     const fallbackMessage = `السلام عليكم ورحمة الله وبركاته، ولي أمر الطالب الفاضل ${studentName || 'الكريم'} حفظكم الله..\nنود إحاطة عنايتكم بأنه لوحظ على الطالب اليوم في الحلقة (${violationType || 'ملاحظة سلوكية'})، وتم توجيهه تربوياً بحكمة (${actionTaken || 'تنبيه شفهي وتذكير بآداب الحلقة'}).\nشاكرين لكم عظيم حرصكم ومتابعتكم المستمرة في البيت، ونحن شركاء في بناء جيل قرآني متميز خلقاً وعلماً.\nمع تحيات: ${teacherName || 'معلم الحلقة'} - ${halaqahName || 'حلقة تحفيظ القرآن الكريم'}`;
 
-    if (!process.env.GEMINI_API_KEY) {
+    if (!hasServerGeminiKey(req)) {
       return res.json({ message: fallbackMessage });
     }
 
@@ -1841,7 +1867,8 @@ app.post("/api/gemini/generate-violation-message", async (req, res) => {
 6. اختم بالدعاء والتوقيع باسم المعلم والحلقة.
 7. أرجع نص الرسالة النهائي فقط بدون مقدمات خارجية أو أقواس.`;
 
-    const response = await ai.models.generateContent({
+    const { clientKey, strictKeyOnly } = getRequestGeminiParams(req);
+    const response = await getEffectiveGenAI(clientKey, strictKeyOnly).models.generateContent({
       model: "gemini-3.8-flash",
       contents: prompt,
     });
@@ -2038,7 +2065,7 @@ app.post("/api/gemini/calculate-smart-assignment", async (req, res) => {
 
     const fallbackResult = calculateSmartAssignmentFromRecords(student, recentEvaluations || [], todayRecitation);
 
-    if (!process.env.GEMINI_API_KEY) {
+    if (!hasServerGeminiKey(req)) {
       return res.json({ result: fallbackResult });
     }
 
@@ -2116,7 +2143,8 @@ ${JSON.stringify(actualRecitationRecords, null, 2)}
   "dailyHomeNote": "توجيه منزلي للربط والتكرار ومراجعة القديم"
 }`;
 
-    const response = await ai.models.generateContent({
+    const { clientKey, strictKeyOnly } = getRequestGeminiParams(req);
+    const response = await getEffectiveGenAI(clientKey, strictKeyOnly).models.generateContent({
       model: "gemini-3.8-flash",
       contents: prompt,
       config: {
@@ -2150,7 +2178,7 @@ app.post("/api/gemini/generate-whatsapp-message", async (req, res) => {
     const tajweedFocus = student.aiPlan?.currentDailyAssignment?.tajweedFocus || "مراعاة أحكام التجويد والمدود";
     const dailyNote = student.aiPlan?.currentDailyAssignment?.dailyNote || "الاستماع للقارئ وتكرار الورد 3 مرات قبل النوم.";
 
-    if (!process.env.GEMINI_API_KEY) {
+    if (!hasServerGeminiKey(req)) {
       if (attendanceStatus === "غائب") {
         const absentMsg = `السلام عليكم ورحمة الله وبركاته 🌿
 حياكم الله ولي أمر بطلنا الغالي / *${student.name}* حفظكم الله ورعاكم..
@@ -2216,7 +2244,8 @@ app.post("/api/gemini/generate-whatsapp-message", async (req, res) => {
 5. نسق الرسالة بعلامات الواتساب (*عريض*) وإيموجيز لطيفة.
 6. أخرج نص الرسالة فقط بدون أي مقدمات أو تعليقات خارجية.`;
 
-      const response = await ai.models.generateContent({
+      const { clientKey, strictKeyOnly } = getRequestGeminiParams(req);
+      const response = await getEffectiveGenAI(clientKey, strictKeyOnly).models.generateContent({
         model: "gemini-3.8-flash",
         contents: absentPrompt,
       });
@@ -2255,7 +2284,8 @@ app.post("/api/gemini/generate-whatsapp-message", async (req, res) => {
 5. اختم بالدعاء المبارك والتوقيع باسم المعلم والحلقة.
 6. اجعل الرسالة مكتملة ومنسقة دون أي حقول ناقصة.`;
 
-    const response = await ai.models.generateContent({
+    const { clientKey, strictKeyOnly } = getRequestGeminiParams(req);
+    const response = await getEffectiveGenAI(clientKey, strictKeyOnly).models.generateContent({
       model: "gemini-3.8-flash",
       contents: prompt,
     });
@@ -2278,7 +2308,7 @@ app.post("/api/gemini/generate-report", async (req, res) => {
     const portalUrl = clientPortalUrl || `${process.env.APP_URL || ""}/?portal=${student?.id || ""}`;
     const periodLabel = reportType === "monthly" ? "الشهري" : reportType === "comprehensive" ? "الفصلي الشامل" : "الأسبوعي";
 
-    if (!process.env.GEMINI_API_KEY) {
+    if (!hasServerGeminiKey(req)) {
       return res.json({
         summary: `تقرير ${periodLabel} للطالب ${student?.name || ""}`,
         achievementsText: `أتم الطالب حفظ وتسميع السور المقررة بنسبة التزام عالية ومستوى ${student?.level || "ممتاز"}. إجمالي أيام الحضور المسجلة: ${attendanceSummary?.presents || 0} يوم.`,
@@ -2307,7 +2337,8 @@ app.post("/api/gemini/generate-report", async (req, res) => {
   "whatsappText": "رسالة واتساب أنيقة ومكتملة ومنسقة بالعريض (*نص*) والإيموجيز جاهزة للإرسال فوراً لولي الأمر مع رابط المتابعة"
 }`;
 
-    const response = await ai.models.generateContent({
+    const { clientKey, strictKeyOnly } = getRequestGeminiParams(req);
+    const response = await getEffectiveGenAI(clientKey, strictKeyOnly).models.generateContent({
       model: "gemini-3.8-flash",
       contents: prompt,
       config: {
@@ -2339,7 +2370,7 @@ app.post("/api/gemini/chat", async (req, res) => {
   try {
     const { message, history, context } = req.body;
 
-    if (!process.env.GEMINI_API_KEY) {
+    if (!hasServerGeminiKey(req)) {
       return res.json({
         reply: `أهلاً بك يا شيخنا الفاضل. بصفتي مساعدك القرآني الذكي، أنا جاهز لمساعدتك في تخطيط ورد الطلاب، وتذليل صعوبات الحفظ، وتقديم أفضل الوسائل التربوية لتحفيز طلاب الحلقة. كيف يمكنني خدمتك اليوم؟`,
       });
@@ -2370,7 +2401,8 @@ app.post("/api/gemini/chat", async (req, res) => {
       }
     }
 
-    const chat = ai.chats.create({
+    const { clientKey, strictKeyOnly } = getRequestGeminiParams(req);
+    const chat = getEffectiveGenAI(clientKey, strictKeyOnly).chats.create({
       model: "gemini-3.8-flash",
       config: {
         systemInstruction,
@@ -3364,6 +3396,7 @@ app.post("/api/gemini/assistant", async (req, res) => {
       dataContext = {},
       apiKey = "",
       model = "",
+      strictKeyOnly = false,
     } = req.body;
 
     const cleanCurrentMessage = (rawIncomingMessage || "").trim();
@@ -3427,7 +3460,15 @@ app.post("/api/gemini/assistant", async (req, res) => {
       (typeof req.headers["authorization"] === "string"
         ? req.headers["authorization"].replace(/^Bearer\s+/i, "")
         : "");
-    const candidateApiKeys = getCandidateGeminiKeys(apiKey || headerKey);
+    const isStrictKeyMode = Boolean(strictKeyOnly || req.headers["x-gemini-strict-key"] === "true");
+    const candidateApiKeys = getCandidateGeminiKeys(apiKey || headerKey, isStrictKeyMode);
+    if (isStrictKeyMode && candidateApiKeys.length === 0) {
+      return res.json({
+        reply: "تم عزل مفتاح الذكاء الاصطناعي لهذه الجهة (مستخدم / حلقة / مجمع / فئة)، ولكن المفتاح المخصص غير مضاف أو معطل حالياً — وللحفاظ على عزل المفاتيح لا يتم الرجوع للمفتاح الرئيسي.",
+        action: null,
+        isKeyBlocked: true,
+      });
+    }
     const effectiveApiKey = candidateApiKeys[0] || "";
 
     const currentActiveStudent = activeStudent || dataContext.activeStudent || null;
@@ -3459,6 +3500,8 @@ app.post("/api/gemini/assistant", async (req, res) => {
       registeredThisMonthStudents: Array.isArray(rawMetrics.registeredThisMonthStudents) ? rawMetrics.registeredThisMonthStudents : [],
     };
 
+    const roundMax2 = (val: number) => Math.round((Number(val) || 0) * 100) / 100;
+
     const halaqahsList = Array.isArray(dataContext.halaqahs) ? dataContext.halaqahs : [];
     const studentsList = Array.isArray(dataContext.students) ? dataContext.students : [];
     const complexesList = Array.isArray(dataContext.complexes) ? dataContext.complexes : [];
@@ -3469,6 +3512,32 @@ app.post("/api/gemini/assistant", async (req, res) => {
     const attendanceList = Array.isArray(dataContext.attendance) ? dataContext.attendance : [];
     const libraryDocsList = Array.isArray(dataContext.libraryDocs) ? dataContext.libraryDocs : [];
     const teachersList = Array.isArray(dataContext.teachers) ? dataContext.teachers : [];
+    const databasesStatsList = isDeveloper && Array.isArray(dataContext.databasesStats) ? dataContext.databasesStats : [];
+    const dbSummariesList = isDeveloper && Array.isArray(dataContext.dbSummaries) ? dataContext.dbSummaries : [];
+
+    const isTabAllowedForAssistantRole = (tab: string): boolean => {
+      if (!tab) return false;
+      if (isDeveloper) return true;
+      if (isSupervisor) {
+        return tab !== "accounts" && tab !== "databases";
+      }
+      return new Set([
+        "home",
+        "students",
+        "attendance",
+        "teacher_attendance",
+        "evaluation",
+        "exams",
+        "certificates",
+        "leaderboard",
+        "store",
+        "online_halaqahs",
+        "behavior",
+        "parents",
+        "reports",
+        "library",
+      ]).has(tab);
+    };
 
     // Exact Today Date Information
     const planScheduleConfig = dataContext.planScheduleConfig || complex?.planScheduleConfig || {};
@@ -3501,7 +3570,7 @@ app.post("/api/gemini/assistant", async (req, res) => {
       ? planScheduleConfig.selectedDays
       : ['sun', 'mon', 'tue', 'wed', 'thu'];
     const planDaysLabels = planSelectedDays.map((d: string) => weekDaysArabicMap[d] || d).join('، ');
-    const planDailyHours = typeof planScheduleConfig.dailyHours === 'number' ? planScheduleConfig.dailyHours : 2.0;
+    const planDailyHours = typeof planScheduleConfig.dailyHours === 'number' ? roundMax2(planScheduleConfig.dailyHours) : 2;
     const planStrategyLabel = planScheduleConfig.strategyPreset === 'intensive'
       ? 'وتيرة مكثفة للهمم العالية (وجهان جديدان يومياً + مراجعة 10 أوجه)'
       : planScheduleConfig.strategyPreset === 'standard'
@@ -3528,6 +3597,88 @@ app.post("/api/gemini/assistant", async (req, res) => {
 
     const lowerMsg = (message || "").toLowerCase();
     const normUserMessage = normalizeArabicText(message || "");
+
+    const hasDatabaseQuotaIntent =
+      normUserMessage.includes("قواعد البيانات") ||
+      normUserMessage.includes("قاعدة البيانات") ||
+      normUserMessage.includes("قاعده البيانات") ||
+      normUserMessage.includes("ربط قاعدة") ||
+      normUserMessage.includes("ربط القاعدة") ||
+      normUserMessage.includes("المساحة المتبقية") ||
+      normUserMessage.includes("المساحه المتبقيه") ||
+      normUserMessage.includes("سعة التخزين") ||
+      normUserMessage.includes("سعه التخزين") ||
+      normUserMessage.includes("الحد اليومي") ||
+      normUserMessage.includes("حدود القراءة") ||
+      normUserMessage.includes("حدود الكتابة") ||
+      normUserMessage.includes("حدود الحذف") ||
+      normUserMessage.includes("استهلاك القاعدة") ||
+      normUserMessage.includes("استهلاك القواعد") ||
+      lowerMsg.includes("spark") ||
+      lowerMsg.includes("firestore") ||
+      lowerMsg.includes("quota") ||
+      normUserMessage.includes("كوتا");
+
+    // Strict RBAC guard: Only Developer can access Firebase databases status or Spark quota details
+    if (!isDeveloper && hasDatabaseQuotaIntent) {
+      return res.json({
+        reply: stripFaceEmojis(
+          `عذراً يا أخي ${firstName}، الاطلاع على حالة قواعد البيانات وسعة التخزين وحدود الاستهلاك اليومية متاح لحساب المطور والمشرف العام فقط.`
+        ),
+        action: null,
+      });
+    }
+
+    const databasesSummaryText = isDeveloper
+      ? (() => {
+          const sparkHeader =
+            "حدود خطة Firebase Spark المجانية لكل قاعدة بيانات: 1024 ميجابايت (1 جيجابايت) مساحة تخزين، و50,000 عملية قراءة يومياً، و20,000 عملية كتابة يومياً، و20,000 عملية حذف يومياً.";
+          if (databasesStatsList.length > 0) {
+            const items = databasesStatsList.map((db: any, idx: number) => {
+              const limitMb = Number(db.storageLimitMB ?? db.quotaLimitMB) || 1024;
+              const usedMb = roundMax2(Number(db.estimatedMB ?? db.estimatedSizeMB) || 0);
+              const remainingMb = roundMax2(
+                typeof db.remainingMB === "number"
+                  ? db.remainingMB
+                  : typeof db.remainingStorageMB === "number"
+                  ? db.remainingStorageMB
+                  : Math.max(0, limitMb - usedMb)
+              );
+              const dbType = db.type || db.targetType || db.dbType;
+              const kindLabel =
+                dbType === "primary"
+                  ? "رئيسية"
+                  : dbType === "complex"
+                  ? "قاعدة مجمع"
+                  : dbType === "halaqah"
+                  ? "قاعدة حلقة"
+                  : "قاعدة سحابية";
+              const statusLabel =
+                db.status === "online" || db.status === "healthy" || db.isHealthy
+                  ? "متصلة وسليمة"
+                  : db.status === "warning"
+                  ? "تحذير"
+                  : db.status === "error"
+                  ? "تعذر الاتصال"
+                  : "غير محددة";
+              const cols = db.collectionCounts || db.collections;
+              const counts = cols
+                ? `الطلاب: ${Number(cols.students) || 0}، الحلقات: ${Number(cols.halaqahs) || 0}، التقييمات: ${Number(cols.evaluations) || 0}، التحضير: ${Number(cols.attendance) || 0}`
+                : "";
+              return `${idx + 1}. ${db.name || db.dbName || db.projectId || "قاعدة بيانات"} (${kindLabel} | معرف المشروع: ${db.projectId || "غير محدد"}) — الحالة: ${statusLabel} — المستخدم: ${usedMb} ميجابايت — المتبقي من التخزين: ${remainingMb} ميجابايت من أصل ${limitMb} ميجابايت${counts ? ` (${counts})` : ""}`;
+            });
+            return `${sparkHeader}\nقواعد البيانات المربوطة (${databasesStatsList.length}):\n${items.join("\n")}`;
+          }
+          if (dbSummariesList.length > 0) {
+            const items = dbSummariesList.map(
+              (db: any, idx: number) =>
+                `${idx + 1}. ${db.dbName || db.targetId || "قاعدة بيانات"} (${db.targetType || "سحابية"}) — الطلاب: ${Number(db.studentsCount) || 0}، الحلقات: ${Number(db.halaqahsCount) || 0}، التقييمات: ${Number(db.evaluationsCount) || 0}`
+            );
+            return `${sparkHeader}\nملخص قواعد البيانات (${dbSummariesList.length}):\n${items.join("\n")}`;
+          }
+          return `${sparkHeader}\nلم يتم تمرير إحصائيات تفصيلية لقواعد البيانات بعد؛ يمكنك مراجعتها وفحص الاستهلاك الحي من قسم قواعد البيانات.`;
+        })()
+      : "";
 
     // 1. Interactive Student Registration Detection with Accurate Halaqah & Name
     const hasRegisterIntent =
@@ -3579,8 +3730,8 @@ app.post("/api/gemini/assistant", async (req, res) => {
       ? teachersList.filter((t: any) => isTeacherInHalaqah(t, matchedHalaqah))
       : [];
 
-    // 2.1 Universal Item Deletion Intent & Target Locator
-    // (طالب، حلقة، مكتبة، شهادة، حضور وغياب معلمين، مخالفات، أو أي عنصر قابل للحذف مع زر اختصار و3 ومضات بثيم المجمع)
+    // 2.1 Universal Item Deletion Intent & Target Locator (Read-only shortcut + 2-blink highlight pulse)
+    // (طالب، حلقة، مكتبة، شهادة، حضور وغياب معلمين، مخالفات، أو أي عنصر قابل للحذف مع زر اختصار وومضتين بثيم المجمع)
     const hasAnyDeleteIntent =
       /(?:احذف|حذف|مسح|إزالة|ازالة|امسح)\s+/i.test(message) ||
       lowerMsg.includes("احذف") ||
@@ -3786,31 +3937,24 @@ app.post("/api/gemini/assistant", async (req, res) => {
       halaqahToDelete = findMatchingHalaqah(message, halaqahsList);
     }
 
-    // Chart & Statistical Visualization Intent
+    // Chart & Statistical Visualization Intent (Only trigger when user explicitly asks for charts/graphs)
     const hasChartDiagnosticIntent =
       lowerMsg.includes("رسم بياني") ||
       lowerMsg.includes("تشخيص بياني") ||
-      lowerMsg.includes("دوائر") ||
-      lowerMsg.includes("أعمدة") ||
-      lowerMsg.includes("اعمدة") ||
-      lowerMsg.includes("تتبع") ||
-      lowerMsg.includes("مخطط بياني") ||
-      lowerMsg.includes("مخطط") ||
-      lowerMsg.includes("شارت") ||
-      lowerMsg.includes("بيانيا") ||
-      lowerMsg.includes("بيانياً") ||
-      lowerMsg.includes("احصائيات") ||
-      lowerMsg.includes("إحصائيات") ||
-      lowerMsg.includes("احصائيه") ||
-      lowerMsg.includes("إحصائية") ||
+      lowerMsg.includes("رسوم بيانية") ||
       lowerMsg.includes("رسومات بيانية") ||
       lowerMsg.includes("رسومات بيانيه") ||
+      lowerMsg.includes("مخطط بياني") ||
+      lowerMsg.includes("احصائيات بيانية") ||
+      lowerMsg.includes("إحصائيات بيانية") ||
+      lowerMsg.includes("أعمدة بيانية") ||
+      lowerMsg.includes("اعمدة بيانية") ||
+      lowerMsg.includes("دوائر بيانية") ||
       lowerMsg.includes("رسم الانسب") ||
       lowerMsg.includes("الرسم الانسب") ||
       lowerMsg.includes("الرسم الأنسب") ||
-      lowerMsg.includes("وش الانسب") ||
-      lowerMsg.includes("ايش الانسب") ||
-      lowerMsg.includes("احصائيات بيانية");
+      lowerMsg.includes("شارت") ||
+      /(?:ارسم|اعرض|أعرض|طلع|سوي|اصنع)\s+(?:لي\s+)?(?:مخطط|رسم)/i.test(message);
 
     // 3-Day Statistics Intent
     const has3DaysStatsIntent =
@@ -4077,8 +4221,9 @@ app.post("/api/gemini/assistant", async (req, res) => {
       !hasTeachersTableIntent &&
       !hasAnyDeleteIntent &&
       !isStudentPointsInquiry &&
+      !hasDatabaseQuotaIntent &&
       (
-        /(?:كشف|جدول|قائمة|ترتيب|بيان|عرض|سجل|أعطني|اعطني|هات|طلع|وريني|ورني|كم|ايش|وش|شو|احصائيات|إحصائيات)?\s*(?:لـ|ل|عن|في)?\s*(?:النقاط|نقاط|الدرجات|درجات|المتصدرين|متصدرين|الأوائل|الاوائل|الصدارة|لوحة\s+الصدارة|لوحة\s+الشرف)/i.test(message) ||
+        /(?:كشف|جدول|قائمة|ترتيب|بيان|عرض|سجل|تقرير)\s*(?:لـ|ل|عن|في)?\s*(?:النقاط|نقاط|الدرجات|درجات|المتصدرين|متصدرين|الأوائل|الاوائل|الصدارة|لوحة\s+الصدارة|لوحة\s+الشرف)/i.test(message) ||
         lowerMsg.includes("كشف للنقاط") ||
         lowerMsg.includes("كشف النقاط") ||
         lowerMsg.includes("جدول النقاط") ||
@@ -4086,18 +4231,12 @@ app.post("/api/gemini/assistant", async (req, res) => {
         lowerMsg.includes("ترتيب النقاط") ||
         normUserMessage.includes("كشف نقاط") ||
         normUserMessage.includes("جدول نقاط") ||
-        normUserMessage.includes("نقاط") ||
-        normUserMessage.includes("النقاط") ||
-        normUserMessage.includes("درجات") ||
-        normUserMessage.includes("الدرجات") ||
         normUserMessage.includes("لوحة الصدارة") ||
-        normUserMessage.includes("لوحة الشرف") ||
-        normUserMessage.includes("المتصدرين") ||
-        normUserMessage.includes("المتفوقين")
+        normUserMessage.includes("لوحة الشرف")
       );
 
     const hasExplicitTableKeyword =
-      /(?:جدول|كشف|بيان|قائمة|سجل|تقرير|شيت|اكسل)/i.test(message) ||
+      /(?:جدول|كشف|بيان|قائمة|سجل|شيت|اكسل)/i.test(message) ||
       normUserMessage.includes("اعمل جدول") ||
       normUserMessage.includes("اعمل لي جدول") ||
       normUserMessage.includes("اعملي جدول") ||
@@ -4109,7 +4248,7 @@ app.post("/api/gemini/assistant", async (req, res) => {
       normUserMessage.includes("اعملي كشف");
 
     const hasStudentsDirective =
-      /(?:اعمللي|اعملوا|اعملي|اعمل|سويلي|سولي|سوو|سوي|سو|انشئي|أنشئي|انشئ|أنشئ|اصنعي|اصنع|طلعلي|طلعوا|طلعي|طلع|هاتلي|هاتوا|هاتي|هات|أعطيني|اعطيني|أعطني|اعطني|أعطنا|اعطنا|عطيني|عطني|جيبلي|جيبوا|جيبي|جيب|وريني|ورونا|ورني|اعرضلي|اعرضي|اعرض|عرض|أظهري|اظهر|أظهر|أريد|اريد|ودي|ودنا|أبغى|ابغى|افرزي|افرز|صنفي|صنف|رتبلي|رتب\s+لي|رتب|جهزي|جهزلي|جهز)\s*(?:لي\s+|لنا\s+)?(?:الطلاب|طلاب|الطلبة|طلبة)/i.test(message) ||
+      /(?:اعمللي|اعملوا|اعملي|اعمل|سويلي|سولي|سوو|سوي|سو|انشئي|أنشئي|انشئ|أنشئ|اصنعي|اصنع|طلعلي|طلعوا|طلعي|طلع|هاتلي|هاتوا|هاتي|هات|أعطيني|اعطيني|أعطني|اعطني|أعطنا|اعطنا|عطيني|عطني|جيبلي|جيبوا|جيبي|جيب|وريني|ورونا|ورني|اعرضلي|اعرضي|اعرض|عرض|أظهري|اظهر|أظهر|افرزي|افرز|صنفي|صنف|رتبلي|رتب\s+لي|رتب|جهزي|جهزلي|جهز)\s*(?:لي\s+|لنا\s+)?(?:الطلاب|طلاب|الطلبة|طلبة)/i.test(message) ||
       normUserMessage.includes("اعمل لي الطلاب") ||
       normUserMessage.includes("اعملي الطلاب") ||
       normUserMessage.includes("اعمل الطلاب") ||
@@ -4141,20 +4280,20 @@ app.post("/api/gemini/assistant", async (req, res) => {
       !hasLowPointsIntent &&
       !hasAnyDeleteIntent &&
       !hasChartDiagnosticIntent &&
+      !hasDatabaseQuotaIntent &&
       (
         hasExplicitTableKeyword ||
         hasStudentsDirective ||
-        (Boolean(studentResolution.detectedLevel) && (hasExplicitTableKeyword || normUserMessage.includes("طلاب") || normUserMessage.includes("فئة") || normUserMessage.includes("جدول") || normUserMessage.includes("كشف"))) ||
-        (studentResolution.requestedNames.length > 0 && (hasExplicitTableKeyword || hasStudentsDirective || normUserMessage.includes("مع") || normUserMessage.includes("حفظهم") || normUserMessage.includes("جديد") || normUserMessage.includes("مراجعة") || normUserMessage.includes("بيانات") || normUserMessage.includes("كشف") || normUserMessage.includes("جدول") || normUserMessage.includes("سورهم"))) ||
-        (Boolean(studentResolution.detectedHalaqah || matchedHalaqah) && (hasExplicitTableKeyword || hasStudentsDirective || normUserMessage.includes("طلاب") || normUserMessage.includes("حلقة") || normUserMessage.includes("احصائيات") || normUserMessage.includes("إحصائيات") || normUserMessage.includes("طلابه") || normUserMessage.includes("طلابها"))) ||
-        (Boolean(studentResolution.detectedTeacher) && (hasExplicitTableKeyword || hasStudentsDirective || normUserMessage.includes("طلاب") || normUserMessage.includes("شيخ") || normUserMessage.includes("معلم") || normUserMessage.includes("احصائيات") || normUserMessage.includes("إحصائيات") || normUserMessage.includes("طلابه") || normUserMessage.includes("طلابها"))) ||
-        (Boolean(studentResolution.detectedComplex || normUserMessage.includes("مجمع")) && (hasExplicitTableKeyword || hasStudentsDirective || normUserMessage.includes("طلاب") || normUserMessage.includes("طلابه") || normUserMessage.includes("طلابها") || normUserMessage.includes("مجمع") || normUserMessage.includes("احصائيات") || normUserMessage.includes("إحصائيات"))) ||
-        ((Boolean(studentResolution.explicitCount && studentResolution.explicitCount > 0) || Boolean(studentResolution.isCountQuery) || normUserMessage.includes("عدد محدد") || normUserMessage.includes("باسمائهم") || normUserMessage.includes("بأسمائهم")) && (normUserMessage.includes("طلاب") || normUserMessage.includes("طالب") || normUserMessage.includes("باسمائهم") || normUserMessage.includes("بأسمائهم") || normUserMessage.includes("حفظهم") || normUserMessage.includes("مستواهم") || normUserMessage.includes("جدول") || normUserMessage.includes("كشف") || normUserMessage.includes("طلع") || normUserMessage.includes("اعطني") || normUserMessage.includes("هات") || normUserMessage.includes("اريد"))) ||
+        (Boolean(studentResolution.detectedLevel) && (hasExplicitTableKeyword || normUserMessage.includes("جدول") || normUserMessage.includes("كشف") || normUserMessage.includes("قائمة"))) ||
+        (studentResolution.requestedNames.length > 0 && (hasExplicitTableKeyword || hasStudentsDirective || normUserMessage.includes("جدول") || normUserMessage.includes("كشف"))) ||
+        (Boolean(studentResolution.detectedHalaqah || matchedHalaqah) && (hasExplicitTableKeyword || hasStudentsDirective)) ||
+        (Boolean(studentResolution.detectedTeacher) && (hasExplicitTableKeyword || hasStudentsDirective)) ||
+        (Boolean(studentResolution.detectedComplex) && (hasExplicitTableKeyword || hasStudentsDirective)) ||
+        ((Boolean(studentResolution.explicitCount && studentResolution.explicitCount > 0) || normUserMessage.includes("عدد محدد") || normUserMessage.includes("باسمائهم") || normUserMessage.includes("بأسمائهم")) && (hasExplicitTableKeyword || hasStudentsDirective || normUserMessage.includes("باسمائهم") || normUserMessage.includes("بأسمائهم"))) ||
         /(?:كشف|جدول|قائمة|بيان|سجل)\s+(?:الطلاب|طلاب|الطلبة|الاسماء|الأسماء|البيانات|المسجلين|الحلقة|حلقة|المجمع|مجمع)/i.test(message) ||
         normUserMessage.includes("كشف الطلاب") ||
         normUserMessage.includes("جدول الطلاب") ||
         normUserMessage.includes("قائمة الطلاب") ||
-        normUserMessage.includes("بيانات الطلاب") ||
         normUserMessage.includes("ترتيب الطلاب") ||
         normUserMessage.includes("كشف طلاب") ||
         normUserMessage.includes("جدول طلاب") ||
@@ -4163,8 +4302,7 @@ app.post("/api/gemini/assistant", async (req, res) => {
         normUserMessage.includes("كشف الحلقة") ||
         normUserMessage.includes("كشف الحلقات") ||
         normUserMessage.includes("كشف لطلاب") ||
-        normUserMessage.includes("كشف عن طلاب") ||
-        ((normUserMessage.includes("كشف") || normUserMessage.includes("جدول") || normUserMessage.includes("قائمة") || normUserMessage.includes("اعمل لي كشف") || normUserMessage.includes("اعمل كشف") || normUserMessage.includes("اعملي كشف")) && (normUserMessage.includes("طالب") || normUserMessage.includes("طلاب") || Boolean(matchedHalaqah)))
+        normUserMessage.includes("كشف عن طلاب")
       );
 
     // 2.9 Navigation & Location Intent (التنقل المباشر ومعرفة موقع أي قسم بالمنظومة أو المسجد)
@@ -4187,9 +4325,10 @@ app.post("/api/gemini/assistant", async (req, res) => {
       !isExplicitRecitationInquiry &&
       (
         hasMosqueLocationIntent ||
-        (/(?:افتح|انتقل|وديني|خدني|خذني|توجه|اذهب|عرض|أين|اين|وين|موقع|مكان|كيف\s+اوصل|كيف\s+أصل|كيف\s+اصل|كيف\s+أجد|كيف\s+اجد|كيف\s+أنشئ|كيف\s+انشئ|طريقة\s+إنشاء|طريقة\s+انشاء)\s*(?:لي\s+|لنا\s+)?(?:إلى|الي|لـ|ل|في)?\s*(?:قسم|صفحة|شاشة|تبويب|مكان|موقع)?\s*(?:الاختبارات|المكتبة|الحضور|التسميع|التقييم|الشهادات|الشهادة|التقارير|الحسابات|المعلمين|الطلاب|أولياء\s+الأمور|الواتساب|لوحة\s+الشرف|لوحة\s+الصدارة|الإعدادات|تحضير\s+المعلمين|تحضير\s+الطلاب|تحضير|المجمعات|الحلقات|التسجيلات|السلوك|النسخ|نقل\s+البيانات|البيانات)/i.test(message)) ||
+        hasDatabaseQuotaIntent ||
+        (/(?:افتح|انتقل|وديني|خدني|خذني|توجه|اذهب|عرض|أين|اين|وين|موقع|مكان|كيف\s+اوصل|كيف\s+أصل|كيف\s+اصل|كيف\s+أجد|كيف\s+اجد|كيف\s+أنشئ|كيف\s+انشئ|طريقة\s+إنشاء|طريقة\s+انشاء)\s*(?:لي\s+|لنا\s+)?(?:إلى|الي|لـ|ل|في)?\s*(?:قسم|صفحة|شاشة|تبويب|مكان|موقع)?\s*(?:قواعد\s+البيانات|قاعدة\s+البيانات|الاختبارات|المكتبة|الحضور|التسميع|التقييم|الشهادات|الشهادة|التقارير|الحسابات|المعلمين|الطلاب|أولياء\s+الأمور|الواتساب|لوحة\s+الشرف|لوحة\s+الصدارة|الإعدادات|تحضير\s+المعلمين|تحضير\s+الطلاب|تحضير|المجمعات|الحلقات|التسجيلات|السلوك|النسخ|نقل\s+البيانات|البيانات|أخرى|اخرى)/i.test(message)) ||
         normUserMessage.includes("اجد الشهادات") ||
-        normUserMessage.includes("الشهادات") && (normUserMessage.includes("اين") || normUserMessage.includes("أين") || normUserMessage.includes("وين") || normUserMessage.includes("كيف")) ||
+        (normUserMessage.includes("الشهادات") && (normUserMessage.includes("اين") || normUserMessage.includes("أين") || normUserMessage.includes("وين") || normUserMessage.includes("كيف"))) ||
         normUserMessage.includes("كيف انشئ شهادة") ||
         normUserMessage.includes("كيف انشئ الشهادات") ||
         normUserMessage.includes("كيف انشئ شهاده") ||
@@ -4212,6 +4351,10 @@ app.post("/api/gemini/assistant", async (req, res) => {
       if (hasMosqueLocationIntent) {
         targetNavigateTab = "settings";
         targetNavigateTabName = `موقع ومقر ${complexName}`;
+      }
+      else if (hasDatabaseQuotaIntent && isDeveloper) {
+        targetNavigateTab = "databases";
+        targetNavigateTabName = "قسم قواعد البيانات والمراقبة";
       }
       else if (lowerMsg.includes("اختبار")) { targetNavigateTab = "exams"; targetNavigateTabName = "قسم الاختبارات القرآنية"; }
       else if (lowerMsg.includes("مكتب")) { targetNavigateTab = "library"; targetNavigateTabName = "قسم المكتبة والمستندات"; }
@@ -4281,9 +4424,9 @@ app.post("/api/gemini/assistant", async (req, res) => {
         targetNavigateTab = "halaqah_plans";
         targetNavigateTabName = "قسم ضبط الخطة ومواعيد الختم";
       }
-      else if (lowerMsg.includes("نسخ") || lowerMsg.includes("احتياط") || lowerMsg.includes("بيانات")) {
+      else if (lowerMsg.includes("نسخ") || lowerMsg.includes("احتياط") || lowerMsg.includes("بيانات") || lowerMsg.includes("نقل") || lowerMsg.includes("استعادة") || normUserMessage.includes("اخرى") || normUserMessage.includes("أخرى")) {
         targetNavigateTab = "backup";
-        targetNavigateTabName = "قسم النسخ الاحتياطي والبيانات";
+        targetNavigateTabName = "قسم أخرى (النسخ والنقل والاستعادة)";
       }
     }
 
@@ -4516,7 +4659,7 @@ app.post("/api/gemini/assistant", async (req, res) => {
       }
 
       // If Gemini is offline, fallback safely to standard polite response
-      if (!process.env.GEMINI_API_KEY) {
+      if (!hasServerGeminiKey(req)) {
         if (closeMatch) {
           return res.json({
             reply: stripFaceEmojis(`أهلاً بك يا أخي ${firstName} 🌿\n\nلم يتم العثور على طالب مسجل باسم «${namesStr}» في الحلقة، ولكن مسجل لدينا الطالب المبارك «${closeMatch.name}» (${closeMatch.halaqahName || halaqahName}).\n\nإذا كنت تقصد «${closeMatch.name}»، تفضل بتأكيد ذلك أو يمكنك تسجيل «${namesStr}» كطالب جديد في الحلقة بضغطة زر.`),
@@ -5667,10 +5810,10 @@ ${excusedListStr}
         name: s.name,
         halaqahName: s.halaqahName || "الحلقة",
         level: s.level || "متوسط",
-        totalPages: Number(totalPages.toFixed(1)),
-        newPages: Number(newPages.toFixed(1)),
-        reviewPages: Number(reviewPages.toFixed(1)),
-        points: s.points || s.totalPoints || 0
+        totalPages: roundMax2(totalPages),
+        newPages: roundMax2(newPages),
+        reviewPages: roundMax2(reviewPages),
+        points: roundMax2(Number(s.points ?? s.totalPoints) || 0)
       };
     }).sort((a, b) => b.totalPages - a.totalPages);
 
@@ -5963,47 +6106,47 @@ ${topRecitersSummary || "لا توجد سجلات تسميع بعد"}
 
 المساجد والجوامع (ضمن المنظومة القرآنية):
 ${mosquesSummary}
+${isDeveloper && databasesSummaryText ? `
+════════════════════════════════════════════════════════════════
+🗄️ حالة قواعد البيانات وحدود الخطة المجانية (متاحة للمطور فقط):
+${databasesSummaryText}
+════════════════════════════════════════════════════════════════` : ''}
 
 عينة من طلاب المجمع مع أرصدة نقاطهم المعتمدة في لوحة الشرف:
 ${studentsSummary || "لا يوجد طلاب مسجلون بعد"}
 
 قواعدك الإلزامية في الحوار:
 1. أنت ذكاء اصطناعي حقيقي متكامل وضليع في علوم القرآن، التجويد، القراءات، وطرق التدريس النبوية والحديثة، والإدارة التربوية.
-1.1 [فلسفة التفكير وقراءة السؤال بتأنٍ وعمق - قاعدة جوهرية وأساسية]:
-    - فكّر واقرأ رسالة وسؤال المستخدم بعمق وتأنٍ تام، ولا تتسرع بالردود الآلية الجاهزة أو القوالب المكررة!
-    - السرعة ليست هي الأهم، بل الأهم هو قراءة نية وسياق ومقصد المستخدم بدقة وإعطاؤه الجواب الشافي الذكي.
+1.1 [الرد المباشر والطبيعي بلا حشو ولا تكرار]:
+    - أجب بأسلوب عربي طبيعي متزن ومباشر مثل جيميني وشات جي بي تي؛ لا تفتح الردود بمقدمات ترحيبية طويلة مكررة ولا تسرد قوائم طلاب غير مطلوبة!
+    - عند الأسئلة العادية ("كيف حالك؟"، "كم عدد الطلاب؟"، "كم عدد الحلقات؟") أجب بإيجاز دقيق ومباشر بالرقم والحقيقة من غير إطالة أو تشتيت.
+    - لا تذكر أرقاماً عشرية بأكثر من رقمين بعد الفاصلة (بحد أقصى منزلتين عشريتين فقط).
     - إذا سأل المستخدم "كم عدد الحلقات للان" أو "كم عدد الحلقات" أو "كم حلقة":
-      أجب بالعدد الدقيق فوراً وبلا تردد: هناك (${activeComplexHalaqahs.length}) حلقات مسجلة، واعرض له قائمة الحلقات وأسماء معلميها وعدد طلابها وسعتها بدقة واختصار أنيق.
+      أجب بالعدد الدقيق فوراً: هناك (${activeComplexHalaqahs.length}) حلقات، مع ذكر أسمائها ومعلميها وعدد طلابها باختصار واضح.
     - إذا سأل المستخدم "من اكثر الطلاب تسميعا للاوجه" أو "أكثر الطلاب تسميعاً للأوجه":
-      أجب مباشرة بالترتيب الدقيق لأعلى الطلاب تسميعاً الموضحين في قائمة الترتيب أعلاه، واذكر عدد الأوجه المسمعة لكل طالب (الجديد والمراجعة) بدقة.
-    - إذا خاطبك المستخدم بعبارات عفوية أو ودية أو تنبيهية مثل "هي ولد ركز معي" أو "ركز معي" أو "اسمع مني":
-      تقبّل ذلك بأدب وبشاشة ولباقة نبوية وأخوية قائلاً مثلاً: "أعتذر منك يا أخي ${firstName}، حقك علي وأنا معك بكامل تركيزي واهتمامي! تفضل وسأجيبك بدقة عما تريد"، وركز على مقصده مباشرة دون تكرار أي رسائل ترحيبية آلية.
-2. الذاكرة وسياق المحادثة المستمرة (قاعدة جوهرية وحاسمة):
-   - أنت في محادثة مستمرة ومتصلة مع ${rawName}.
-   - احفظ وتذكر سياق كل ما قيل وسُئل في المحادثة السابقة بدقة مطلقة!
-   - إذا سألت المستخدم سؤالاً أو اقترحت عليه خيارات في ردك السابق، ثم أجابك المستخدم، واصل معه الحوار فوراً وبشكل طبيعي جداً بناءً على إجابته وسياق حديثكما.
-   - ممنوع منعاً باتاً أن تعيد الترحيب به أو تقدم نفسك مجدداً في الردود اللاحقة! ادخل في صلب الموضوع ومتابعة سياق الحديث مباشرة كمعلم خبير حاضر الذهن.
-3. نادِ المستخدم باسمه الأول "${firstName}" بلطف ودون تكرار ممجوج في كل سطر.
-4. تعامل بأخلاق القرآن الكريم العالية: اللين، الفصاحة، البشاشة، والدعاء بالبركة والتوفيق.
-5. أجب عن أي سؤال أو مسألة يطرحها المستخدم إجابة كاملة، ذكية، واضحة ومقنعة بالأرقام الدقيقة.
-6. [قاعدة الحذف والأدب القرآني والتوجيه الذكي - صارمة وحاسمة]:
-   إذا طلب المستخدم حذف أي شيء في المنظومة (مثل: حذف طالب، حذف حلقة، حذف كتاب أو ملف في المكتبة، حذف شهادة، حذف معلم أو معلمين، حذف مخالفة أو تنبيه، أو أي عنصر):
-   - ممنوع منعاً باتاً أن تقول له "لا أستطيع" أو ترفض بأسلوب جاف!
-   - خاطبه بأسلوب قرآني مهذب ومحبب ممتثلاً لقوله تعالى: ﴿وَتَعَاوَنُوا عَلَى الْبِرِّ وَالتَّقْوَىٰ﴾ ﴿وَلَا تَبْخَسُوا النَّاسَ أَشْيَاءَهُمْ﴾.
-   - بيّن له أنك حرصاً على صيانة بيانات القرآن الكريمة وصيانتها من المحو العارض غير المقصود، أعددت له رابط اختصار مباشر ينقله فوراً إلى موضع العنصر المحدد أمام عينيه مباشرةً لمراجعته وتأكيد حذفه بنفسه بكل طمأنينة.
-   - وأكد له أن العنصر سيومض 3 ومضات بألوان ثيم المجمع أمام عينيه ليتأكد من أنك فهمت العنصر بدقة ثم يتوقف.
-   - [قاعدة خاصة لحذف المعلمين]: إذا طلب حذف معلمين أو معلم، وجّهه إلى قسم إدارة المعلمين والحسابات في الإعدادات لتأكيد حذفه، ويُحظر حظراً باتاً توجيهه أو ذكر تحضير المعلمين عند طلب حذفهم! قسم تحضير المعلمين مخصص فقط عندما يطلب المستخدم تحضير المعلمين أو دوامهم حصراً.
-7. [قاعدة دقة نقاط الطلاب في لوحة الشرف - صارمة ومطلقة]:
-   - ممنوع منعاً باتاً تخمين أو اختراع أي أرقام نقاط من عندك إطلاقاً!
-   - إذا سأل المستخدم عن نقاط أي طالب (مثل: "كم نقطة عنده؟" أو "كم نقاطه في لوحة الشرف؟" أو "رصيد الطالب فلان"): اذكر له الرقم الفعلي المسجل لديه في القائمة أعلاه حصراً ودون أي زيادة أو نقصان! (مثلاً إذا كان رصيده 80 نقطة، قل 80 نقطة بكل دقة وتفصيل، ولا تقل 340 أو أي رقم وهمي).
+      أجب مباشرة بالترتيب الدقيق لأعلى الطلاب تسميعاً الموضحين في قائمة الترتيب أعلاه، واذكر الأوجه المسمعة بدقة.
+    - إذا خاطبك المستخدم بعبارات عفوية مثل "ركز معي" أو "اسمع مني":
+      تقبّل ذلك بأدب وبشاشة وأجب مباشرة عن مقصده دون تكرار الترحيب.
+2. الذاكرة وسياق المحادثة المستمرة:
+   - احفظ سياق المحادثة السابقة وأكمل الحديث طبيعياً دون إعادة تقديم نفسك أو الترحيب من جديد في كل رد.
+3. نادِ المستخدم باسمه الأول "${firstName}" بلطف ودون تكرار ممجوج.
+4. تعامل بأخلاق القرآن الكريم: اللين، الفصاحة، الصدق، والدقة.
+5. لا تخترع أو تخمّن أي بيانات أو أسماء أو أرقام غير موجودة في السياق أعلاه.
+6. [قاعدة وضع القراءة فقط والحذف والتعديلات - صارمة]:
+   - المساعد الذكي مخصص للقراءة والاستعلام والتحليل والتوجيه فقط ولا ينفذ تعديلات مباشرة على قاعدة البيانات (لا حذف ولا إضافة ولا نقل ولا تعديل تحضير).
+   - إذا طلب المستخدم حذف أو تعديل أو إضافة عنصر (طالب، حلقة، معلم، شهادة، ملف مكتبة، مخالفة، تحضير، قالب):
+     اشرح له بلطف أن التنفيذ يتم عبر الشاشة المختصة حفاظاً على سلامة بيانات المنظومة ﴿وَتَعَاوَنُوا عَلَى الْبِرِّ وَالتَّقْوَىٰ﴾، وأخبره أنك أعددت له زر انتقال مباشر يأخذه فوراً إلى القسم المحدد، مع تنبيه أن العنصر سيومض ومضتين بألوان ثيم المجمع أمام عينيه لتحديده بوضوح.
+   - [قاعدة خاصة لحذف المعلمين]: وجّهه لقسم إدارة المعلمين والحسابات ولا تذكر تحضير المعلمين إلا عند السؤال عن تحضيرهم أو دوامهم.
+7. [قاعدة دقة نقاط الطلاب في لوحة الشرف - صارمة]:
+   - التزم برصيد النقاط الفعلي المسجل في القائمة أعلاه فقط دون أي تخمين، وبحد أقصى رقمين بعد الفاصلة العشرية.
 8. [قاعدة سجلات التسميع وتاريخ ومسيرة الطالب]:
-   - إذا سأل المستخدم عن ما سمّعه الطالب طوال مسيرته، أو أعلى شهر سمّع فيه، أو ماذا سمّع في يوم وتاريخ محدد: اعتمد على الإحصائيات الدقيقة وسجلات التسميع المرفقة بالأسفل وقدم له الأوجه المسمعة وتفاصيل الحفظ والمراجعة وملاحظات المعلم بدقة.
-9. إذا طلب تسجيل طالب، رحّب وأكد له أن استبيان التسجيل متاح أمامه لإكمال التفاصيل واختيار الحلقة.
-10. إذا طلب رسالة الحضور للواتساب، زوّده بكلمات طيبة وأخبره بأن تقرير الواتساب جاهز بالأسفل للنسخ والمشاركة فوراً.
-11. [حظر الوجوه التعبيرية والابتسامات - صارم وحاسم 100%]:
-    ممنوع منعاً باتاً ومطلقاً استخدام أي وجوه تعبيرية أو إيموجي وجوه وابتسامات (مثل 😀 😃 😅 🤣 😂 🙂 😉 😊 😇 😋 😎 😞 😔 😢 😭 وغيرها من إيموجي الوجوه والابتسامات). المنصة وقورة ورسمية وقرآنية. استبدلها بلغة قرآنية أدبية راقية، وتنسيق رسمي منظم بالنقاط والأسطر بدون أي وجوه تعبيرية.
-12. [المرونة والذكاء التام في التقارير والجداول والرسومات البيانية]:
-    عندما يطلب المستخدم جدولاً أو رسماً بيانياً أو تقريراً لأي فئة (مثل فئة ضعيف، متوسط، متقدم) أو حلقة أو مجمع أو طلاب محددين، ركّز إجابتك على هذه الفئة أو الطلاب المطلوبين حصراً، واعرض الإحصائيات الذكية المناسبة مع الإشارة للجدول والرسم البياني المرفق بالأسفل.${hasStudentAttendanceInquiryIntent && studentTargetForStats ? `
+   - اعتمد على الإحصائيات الدقيقة وسجلات التسميع الفعلية المرفقة فقط.
+9. إذا سأل عن قواعد البيانات أو المساحة المتبقية أو حدود Spark، لا تكشف أي معلومة لغير حساب المطور؛ وللمطور قدّم التفاصيل الدقيقة والأرقام المستخدمة والمتبقية وحدود الخطة المجانية بالعربية الواضحة.
+10. إذا طلب رسالة الحضور للواتساب، زوّده برسالة منسقة جاهزة للنسخ والمشاركة.
+11. [حظر الوجوه التعبيرية والابتسامات]:
+    ممنوع استخدام أي وجوه تعبيرية أو إيموجي وجوه وابتسامات.
+12. [الجداول والرسوم البيانية عند الطلب فقط]:
+    لا تشِر إلى وجود جدول أو رسم بياني إلا عندما يطلب المستخدم جدولاً أو كشفاً أو رسماً بيانياً صراحةً.${hasStudentAttendanceInquiryIntent && studentTargetForStats ? `
 
 ⚠️ توجيه استثنائي وإلزامي حول استفسار الحضور والغياب للطالب "${studentTargetForStats.name}":
 - المستخدم يسأل خصيصاً ومباشرة عن نسبة وحضور وغياب هذا الطالب تحديداً لهذا الأسبوع!
@@ -6202,16 +6345,16 @@ ${comparisonProfiles
           absentCount: dayAttendance.length > 0 ? absentCount : metrics.absentCount,
           excusedCount,
           attendanceRate: dayAttendance.length > 0 ? attRate : Math.round((metrics.presentCount / Math.max(1, metrics.totalStudents)) * 100),
-          newFaces: Number(newFaces.toFixed(1)) || (idx === 0 ? metrics.totalNewPagesToday : 1.5),
-          reviewFaces: Number(reviewFaces.toFixed(1)) || (idx === 0 ? metrics.totalReviewPagesToday : 3.0),
-          totalFaces: Number((newFaces + reviewFaces).toFixed(1)) || (idx === 0 ? metrics.totalRecitedPagesToday : 4.5),
+          newFaces: roundMax2(newFaces) || (idx === 0 ? roundMax2(metrics.totalNewPagesToday) : 1.5),
+          reviewFaces: roundMax2(reviewFaces) || (idx === 0 ? roundMax2(metrics.totalReviewPagesToday) : 3),
+          totalFaces: roundMax2(newFaces + reviewFaces) || (idx === 0 ? roundMax2(metrics.totalRecitedPagesToday) : 4.5),
           recitedStudentsCount: dayEvals.length || Math.min(metrics.presentCount, 8),
         };
       });
 
-      const totalNew3 = daysBreakdown.reduce((acc, d) => acc + d.newFaces, 0);
-      const totalRev3 = daysBreakdown.reduce((acc, d) => acc + d.reviewFaces, 0);
-      const totalRec3 = Number((totalNew3 + totalRev3).toFixed(1));
+      const totalNew3 = roundMax2(daysBreakdown.reduce((acc, d) => acc + d.newFaces, 0));
+      const totalRev3 = roundMax2(daysBreakdown.reduce((acc, d) => acc + d.reviewFaces, 0));
+      const totalRec3 = roundMax2(totalNew3 + totalRev3);
       const avgAtt3 = Math.round(daysBreakdown.reduce((acc, d) => acc + d.attendanceRate, 0) / daysBreakdown.length);
 
       threeDaysStatsData = {
@@ -6282,8 +6425,10 @@ ${comparisonProfiles
 
     // 7. Intelligent contextual fallback if Gemini is completely offline
     if (!geminiReply) {
-      if (deleteItemTarget) {
-        geminiReply = `حياكم الله وبارك فيكم ونفع بكم يا أخي ${firstName}.. 🌿\n\nإكراماً لكتاب الله العظيم وصيانةً لبيانات الحلقات والطلاب من المحو العارض أو غير المقصود ﴿وَتَعَاوَنُوا عَلَى الْبِرِّ وَالتَّقْوَىٰ﴾ ﴿وَلَا تَبْخَسُوا النَّاسَ أَشْيَاءَهُمْ﴾، فقد يسّرتُ لك الأمر وأعددتُ لك رابط انتقال مباشر ينقلك فوراً إلى موضع **${deleteItemTarget.name}** أمام عينيك مباشرةً لتتولى مراجعته وتأكيد حذفه بنفسك بكل طمأنينة ويسر.\n\nوسوف **يومض العنصر 3 ومضات بألوان ثيم المجمع** أمام عينيك لتتأكد من أنني فهمت ما تعنيه بدقة، ثم يهدأ الوميض. تفضل بالضغط على الزر أدناه للانتقال فوراً:`;
+      if (isDeveloper && hasDatabaseQuotaIntent) {
+        geminiReply = `أهلاً بك يا أخي ${firstName} 🗄️\n\n${databasesSummaryText}\n\nيمكنك الانتقال مباشرة إلى **قسم قواعد البيانات والمراقبة** أدناه لمراجعة التفاصيل الدقيقة وفحص الاستهلاك:`;
+      } else if (deleteItemTarget) {
+        geminiReply = `حياكم الله وبارك فيكم يا أخي ${firstName}.. 🌿\n\nحرصاً على صيانة بيانات المنظومة ﴿وَتَعَاوَنُوا عَلَى الْبِرِّ وَالتَّقْوَىٰ﴾ ﴿وَلَا تَبْخَسُوا النَّاسَ أَشْيَاءَهُمْ﴾، يعمل المساعد للقراءة والاستعلام فقط؛ لذا أعددتُ لك زر انتقال مباشر ينقلك إلى موضع **${deleteItemTarget.name}** مع وميض العنصر **ومضتين** بألوان ثيم المجمع لتأكيد الإجراء بنفسك:`;
       } else if (hasComparisonIntent && comparisonProfiles.length >= 2) {
         const sortedByOverall = [...comparisonProfiles].sort((a, b) => {
           const scoreA = a.totalPoints + a.totalFaces * 10 + a.attendanceRateNum * 0.5 - a.mushafErrorsCount * 3;
@@ -6440,33 +6585,21 @@ ${comparisonProfiles
       } else if (hasWhatsAppIntent) {
         geminiReply = `تفضل يا أخي ${firstName}، أعددت لك رسالة الحضور والغياب اليومية منسقة بآداب القرآن الكريم وجاهزة للإرسال لأولياء الأمور عبر الواتساب:`;
       } else if (lowerMsg.includes("كم وجه") || lowerMsg.includes("تسميع")) {
-        geminiReply = `حياك الله يا أخي ${firstName}.\n\n📖 بلغ إجمالي الأوجه المسمعة اليوم في ${complexName} **${metrics.totalRecitedPagesToday} وجه** (منها ${metrics.totalNewPagesToday} وجه حفظ جديد، و${metrics.totalReviewPagesToday} وجه مراجعة وتثبيت).\nوقد أرفقت لك رسماً بيانياً توضيحياً يبين تفصيل الأوجه:`;
+        geminiReply = `حياك الله يا أخي ${firstName}.\n\nبلغ إجمالي الأوجه المسمعة اليوم في ${effectiveMatchedComplex ? effectiveComplexName : complexName} **${roundMax2(scopedMetrics.totalRecitedPagesToday)} وجه** (حفظ جديد: ${roundMax2(scopedMetrics.totalNewPagesToday)} وجه، مراجعة وتثبيت: ${roundMax2(scopedMetrics.totalReviewPagesToday)} وجه).`;
       } else if (lowerMsg.includes("حضور") || lowerMsg.includes("غياب")) {
-        const targetDateAttRecords = attendanceList.filter((a: any) => a.date === targetRecitationDate);
-        const hasTargetDateRecords = targetDateAttRecords.length > 0;
-        const targetPresentCount = hasTargetDateRecords
-          ? targetDateAttRecords.filter((a: any) => a.status === "حاضر").length
-          : metrics.presentCount;
-        const targetAbsentCount = hasTargetDateRecords
-          ? targetDateAttRecords.filter((a: any) => a.status === "غائب").length
-          : metrics.absentCount;
-        const targetExcusedCount = hasTargetDateRecords
-          ? targetDateAttRecords.filter((a: any) => a.status === "معتذر").length
-          : metrics.excusedCount;
-
-        const total = metrics.totalStudents;
+        const total = scopedMetrics.totalStudents;
         const isPastDate = targetRecitationDateLabel !== "اليوم";
-        const effPresent = isPastDate ? effPresentCount : metrics.presentCount;
-        const effAbsent = isPastDate ? effAbsentCount : metrics.absentCount;
-        const effExcused = isPastDate ? effExcusedCount : metrics.excusedCount;
-        const pct = isPastDate ? dateAttendancePct : (total > 0 ? Math.round((metrics.presentCount / total) * 100) : 0);
+        const effPresent = isPastDate ? effPresentCount : scopedMetrics.presentCount;
+        const effAbsent = isPastDate ? effAbsentCount : scopedMetrics.absentCount;
+        const effExcused = isPastDate ? effExcusedCount : scopedMetrics.excusedCount;
+        const pct = isPastDate ? dateAttendancePct : (total > 0 ? Math.round((scopedMetrics.presentCount / total) * 100) : 0);
 
         if (isPastDate) {
           const presentNamesStr = datePresentStudents.length > 0 ? `\n• **الطلاب الحاضرون (${datePresentStudents.length}):** ${datePresentStudents.join("، ")}` : '';
           const absentNamesStr = dateAbsentStudents.length > 0 ? `\n• **الطلاب الغائبون (${dateAbsentStudents.length}):** ${dateAbsentStudents.join("، ")}` : '';
-          geminiReply = `أهلاً بك يا أخي ${firstName} 📋✨\n\nإليك كشف الحضور والغياب ليوم **${targetRecitationDateLabel} (${targetRecitationDate})** في ${complexName}:\n• **نسبة الحضور:** ${pct}%\n• **الحاضرون:** ${effPresent} طالب\n• **الغائبون:** ${effAbsent} طالب\n• **المعتذرون:** ${effExcused} طالب${presentNamesStr}${absentNamesStr}\n\nتفضل بالاطلاع على الكشف الكامل القابل للاستخراج والتصدير الموضح أدناه:`;
+          geminiReply = `أهلاً بك يا أخي ${firstName}\n\nكشف الحضور والغياب ليوم **${targetRecitationDateLabel} (${targetRecitationDate})** في ${effectiveMatchedComplex ? effectiveComplexName : complexName}:\n• **نسبة الحضور:** ${pct}%\n• **الحاضرون:** ${effPresent} طالب\n• **الغائبون:** ${effAbsent} طالب\n• **المعتذرون:** ${effExcused} طالب${presentNamesStr}${absentNamesStr}`;
         } else {
-          geminiReply = `أهلاً بك يا أخي ${firstName}.\n\n📋 نسبة الحضور اليوم هي **${pct}%** (${metrics.presentCount} حاضر من أصل ${metrics.totalStudents} طالب)، والغائبون ${metrics.absentCount} طلاب.\nإليك بطاقة نسب الحضور الموضحة أدناه:`;
+          geminiReply = `أهلاً بك يا أخي ${firstName}.\n\nنسبة الحضور اليوم هي **${pct}%** (${scopedMetrics.presentCount} حاضر من أصل ${scopedMetrics.totalStudents} طالب)، والغائبون ${scopedMetrics.absentCount} طلاب.`;
         }
       } else if (hasCoachingIntent) {
         const sName = candidateStudentForCoaching ? candidateStudentForCoaching.name : "طالبك المبارك";
@@ -6538,7 +6671,7 @@ ${comparisonProfiles
       }
     }
 
-    // Sanitize any Gemini response on deletion to ensure polite Quranic phrasing and 3-pulse notification
+    // Sanitize any Gemini response on deletion to ensure polite Quranic phrasing and 2-blink pulse notification
     if (deleteItemTarget) {
       if (
         !geminiReply ||
@@ -6546,9 +6679,9 @@ ${comparisonProfiles
         geminiReply.includes("لا يمكنني") ||
         geminiReply.includes("ليس لدي صلاحية") ||
         geminiReply.includes("لا تتاح هذه الصلاحية") ||
-        !geminiReply.includes("ومضات")
+        !geminiReply.includes("ومضتين")
       ) {
-        geminiReply = `حياكم الله وبارك فيكم ونفع بكم يا أخي ${firstName}.. 🌿\n\nإكراماً لكتاب الله العظيم وصيانةً لبيانات الحلقات والطلاب من المحو العارض أو غير المقصود ﴿وَتَعَاوَنُوا عَلَى الْبِرِّ وَالتَّقْوَىٰ﴾ ﴿وَلَا تَبْخَسُوا النَّاسَ أَشْيَاءَهُمْ﴾، فقد يسّرتُ لك الأمر وأعددتُ لك رابط انتقال مباشر ينقلك فوراً إلى موضع **${deleteItemTarget.name}** أمام عينيك مباشرةً لتتولى مراجعته وتأكيد حذفه بنفسك بكل طمأنينة ويسر.\n\nوسوف **يومض العنصر 3 ومضات بألوان ثيم المجمع** أمام عينيك لتتأكد من أنني فهمت ما تعنيه بدقة، ثم يهدأ الوميض. تفضل بالضغط على الزر أدناه للانتقال فوراً:`;
+        geminiReply = `حياكم الله وبارك فيكم يا أخي ${firstName}.. 🌿\n\nحرصاً على صيانة بيانات الحلقات والطلاب ﴿وَتَعَاوَنُوا عَلَى الْبِرِّ وَالتَّقْوَىٰ﴾ ﴿وَلَا تَبْخَسُوا النَّاسَ أَشْيَاءَهُمْ﴾، يعمل المساعد للقراءة والاستعلام فقط؛ وقد أعددتُ لك رابط انتقال مباشر ينقلك فوراً إلى موضع **${deleteItemTarget.name}** مع وميض العنصر **ومضتين** بألوان ثيم المجمع لتأكيد الإجراء بنفسك بكل يسر:`;
       }
     } else if (hasMultiStudentRecitationIntent && multiRecitationData.length > 0) {
       // Guarantee that all requested students are fully elaborated in the textual response
@@ -6629,7 +6762,9 @@ ${comparisonProfiles
           const teacher = studentResolution.detectedTeacher;
           geminiReply = `حيّاك الله وبارك فيك يا أخي ${firstName} 🌿\n\nإليك **الإحصائيات المعتمدة وكشف طلاب فضيلة الشيخ ${teacher.name}** بالتفصيل:\n\n📊 **بيانات ومؤشرات الشيخ:**\n• **المعلم / المحفظ:** فضيلة الشيخ ${teacher.name}\n• **الحلقة المشرف عليها:** ${teacher.halaqahName || matchedHalaqah?.name || 'الحلقة القرآنية'}\n• **إجمالي طلاب الشيخ:** ${effectiveCohort.length} طلاب\n\n📋 **كشف طلاب الشيخ بأسمائهم ومسار حفظهم الجديد ومراجعتهم:**\n\n${studentLines}\n\nوقد أعددتُ لك بالأسفل **الجدول التفاعلي الشامل المعتمد** لتصديره كـ Excel أو طباعته كـ PDF:`;
         } else if ((studentResolution.detectedComplex || normUserMessage.includes("مجمع")) && !explicitLimit) {
-          geminiReply = `حيّاك الله يا أخي ${firstName} 🏛️✨\n\nإليك **التقرير الإحصائي الشامل لمجمع (${complexName})** وكشف الطلاب:\n\n📊 **إحصائيات المجمع القرآني:**\n• **عدد الحلقات القرآنية:** ${halaqahsList.length} حلقات\n• **عدد المعلمين والمحفظين:** ${teachersList.length} معلمين\n• **إجمالي عدد الطلاب:** ${metrics.totalStudents} طالب\n• **نسبة الحضور العامة:** ${metrics.totalStudents > 0 ? Math.round((metrics.presentCount / metrics.totalStudents) * 100) : 0}%\n• **الأوجه المسمعة اليوم:** ${metrics.totalRecitedPagesToday} وجه\n\n📋 **كشف الطلاب ومسار إنجازهم:**\n\n${studentLines}\n\nتفضل بمراجعة الكشف التفاعلي الكامل أدناه مع خيارات التصدير:`;
+          const scopedHalaqahsCount = effectiveMatchedComplex ? activeComplexHalaqahs.length : halaqahsList.length;
+          const scopedTeachersCount = effectiveMatchedComplex ? finalComplexTeachersCohort.length : teachersList.length;
+          geminiReply = `حيّاك الله يا أخي ${firstName} 🏛️✨\n\nإليك **التقرير الإحصائي الشامل لمجمع (${effectiveComplexName})** وكشف الطلاب:\n\n📊 **إحصائيات المجمع القرآني:**\n• **عدد الحلقات القرآنية:** ${scopedHalaqahsCount} حلقات\n• **عدد المعلمين والمحفظين:** ${scopedTeachersCount} معلمين\n• **إجمالي عدد الطلاب:** ${scopedMetrics.totalStudents} طالب\n• **نسبة الحضور العامة:** ${scopedMetrics.totalStudents > 0 ? Math.round((scopedMetrics.presentCount / scopedMetrics.totalStudents) * 100) : 0}%\n• **الأوجه المسمعة اليوم:** ${roundMax2(scopedMetrics.totalRecitedPagesToday)} وجه\n\n📋 **كشف الطلاب ومسار إنجازهم:**\n\n${studentLines}\n\nتفضل بمراجعة الكشف التفاعلي الكامل أدناه مع خيارات التصدير:`;
         } else {
           // Explicit count (e.g. 3 students, 5 students)
           const targetCountLabel = effectiveCohort.length === 1 ? 'طالب واحد' : effectiveCohort.length === 2 ? 'طالبين' : `${effectiveCohort.length} طلاب`;
@@ -6642,52 +6777,36 @@ ${comparisonProfiles
     // 7. Attach Appropriate Structured Action (Tables, Actions, Survey, WhatsApp, Chart, or Points/Recitation History)
     let action: any = null;
 
-    if (deleteItemTarget) {
-      if (deleteItemTarget.type === "teacher") {
-        action = {
-          type: "CONFIRM_DELETE_TEACHER",
-          title: `تأكيد مراجعة وحذف المعلم: ${deleteItemTarget.item?.name || deleteItemTarget.name}`,
-          data: {
-            teacherId: deleteItemTarget.id,
-            teacherName: deleteItemTarget.item?.name || deleteItemTarget.name,
-            tab: deleteItemTarget.tab,
-            subTab: "teachers",
-            highlightId: deleteItemTarget.id,
-            itemType: "teacher",
-            action: "delete",
-          }
-        };
-      } else if (deleteItemTarget.type === "halaqah") {
-        action = {
-          type: "CONFIRM_DELETE_HALAQAH",
-          title: `تأكيد مراجعة وحذف الحلقة: ${deleteItemTarget.item?.name || deleteItemTarget.name}`,
-          data: {
-            halaqahId: deleteItemTarget.id,
-            halaqahName: deleteItemTarget.item?.name || deleteItemTarget.name,
-            tab: "settings",
-            subTab: "halaqahs",
-            highlightId: deleteItemTarget.id,
-            itemType: "halaqah",
-            action: "delete",
-          }
-        };
-      } else {
-        action = {
-          type: "NAVIGATE_TO_DELETE_ITEM",
-          title: `الانتقال إلى موضع: ${deleteItemTarget.name} لمراجعة حذفه`,
-          data: {
-            itemType: deleteItemTarget.type,
-            itemId: deleteItemTarget.id,
-            itemName: deleteItemTarget.name,
-            tab: deleteItemTarget.tab,
-            subTab: deleteItemTarget.subTab,
-            highlightId: deleteItemTarget.id,
-            highlightType: deleteItemTarget.type,
-            action: "delete",
-            searchQuery: deleteItemTarget.item?.name || deleteItemTarget.item?.title || "",
-          },
-        };
-      }
+    if (isDeveloper && hasDatabaseQuotaIntent) {
+      action = {
+        type: "NAVIGATE_AND_HIGHLIGHT",
+        title: "الانتقال إلى قسم قواعد البيانات والمراقبة",
+        data: {
+          tab: "databases",
+          tabName: "قسم قواعد البيانات والمراقبة",
+          description: "افتح شاشة قواعد البيانات لفحص حالة الربط وسعة التخزين وحدود الاستهلاك اليومية.",
+          buttonLabel: "الانتقال إلى قسم قواعد البيانات",
+        },
+      };
+    } else if (deleteItemTarget) {
+      const safeDeleteTab = isTabAllowedForAssistantRole(deleteItemTarget.tab)
+        ? deleteItemTarget.tab
+        : (deleteItemTarget.type === "teacher" ? "settings" : "students");
+      action = {
+        type: "NAVIGATE_AND_HIGHLIGHT",
+        title: `الانتقال إلى موضع ${deleteItemTarget.name}`,
+        data: {
+          tab: safeDeleteTab,
+          subTab: deleteItemTarget.subTab,
+          tabName: deleteItemTarget.name,
+          highlightId: deleteItemTarget.id,
+          itemId: deleteItemTarget.id,
+          itemType: deleteItemTarget.type,
+          searchQuery: deleteItemTarget.item?.name || deleteItemTarget.item?.title || "",
+          description: `سيومض ${deleteItemTarget.name} ومضتين بألوان ثيم المجمع لمراجعته وتنفيذ الإجراء يدوياً من الشاشة.`,
+          buttonLabel: `الانتقال إلى ${deleteItemTarget.name}`,
+        },
+      };
     } else if (hasComparisonIntent && comparisonProfiles.length >= 2) {
       action = {
         type: "SHOW_CHART",
@@ -6848,82 +6967,97 @@ ${comparisonProfiles
         },
       };
     } else if (hasDeleteStudentIntent && studentToDelete) {
+      const targetTab = isDeveloper ? "accounts" : "students";
       action = {
-        type: "NAVIGATE_TO_DELETE_ITEM",
-        title: `تأكيد حذف الطالب: ${studentToDelete.name}`,
+        type: "NAVIGATE_AND_HIGHLIGHT",
+        title: `الانتقال إلى ملف الطالب: ${studentToDelete.name}`,
         data: {
-          itemType: "student",
-          studentId: studentToDelete.id,
-          studentName: studentToDelete.name,
-          itemId: studentToDelete.id,
-          itemName: studentToDelete.name,
-          halaqahName: studentToDelete.halaqahName || "الحلقة",
-          phoneNumber: studentToDelete.phone || studentToDelete.parentPhone || "",
-          totalPoints: Number(studentToDelete.points ?? studentToDelete.totalPoints) || 0,
-          role: role,
-          tab: isDeveloper ? "accounts" : "students",
+          tab: isTabAllowedForAssistantRole(targetTab) ? targetTab : "students",
           subTab: isDeveloper ? "students" : undefined,
+          tabName: isDeveloper ? "قسم الحسابات - الطلاب" : "قسم شؤون الطلاب",
+          studentId: studentToDelete.id,
+          itemId: studentToDelete.id,
           highlightId: studentToDelete.id,
-          highlightType: "student",
-          action: "delete",
+          searchQuery: studentToDelete.name,
+          description: `المساعد للقراءة فقط؛ انتقل مباشرة إلى ملف الطالب ${studentToDelete.name} وسيومض ومضتين للمراجعة.`,
+          buttonLabel: `الانتقال إلى ${studentToDelete.name}`,
         },
       };
     } else if (hasThemeIntent) {
-
       action = {
-        type: "NAVIGATE_TO_THEME",
+        type: "NAVIGATE_AND_HIGHLIGHT",
         title: `تخصيص ثيم المجمع: ${complexName}`,
         data: {
-          tab: "general",
-          section: "theme",
-          complexName: complexName
-        }
+          tab: "settings",
+          tabName: "إعدادات المجمع والثيم",
+          description: "انتقل إلى قسم الإعدادات لتخصيص ألوان وهوية المجمع.",
+          buttonLabel: "الانتقال إلى إعدادات الثيم",
+        },
       };
     } else if (hasTransferStudentIntent && studentToTransfer) {
       action = {
-        type: "CONFIRM_TRANSFER_STUDENT",
+        type: "NAVIGATE_AND_HIGHLIGHT",
+        title: `الانتقال إلى قسم الطلاب لنقل: ${studentToTransfer.name}`,
         data: {
+          tab: "students",
+          tabName: "قسم شؤون الطلاب",
           studentId: studentToTransfer.id,
-          studentName: studentToTransfer.name,
-          currentHalaqahId: studentToTransfer.halaqahId,
-          currentHalaqahName: studentToTransfer.halaqahName || "الحلقة الحالية",
-          targetHalaqahId: targetTransferHalaqah?.id || (halaqahsList[0]?.id || ""),
-          targetHalaqahName: targetTransferHalaqah?.name || (halaqahsList[0]?.name || "الحلقة المستهدفة"),
+          highlightId: studentToTransfer.id,
+          searchQuery: studentToTransfer.name,
+          description: `المساعد للقراءة فقط؛ انتقل إلى قسم الطلاب لإتمام نقل ${studentToTransfer.name} يدوياً.`,
+          buttonLabel: "الانتقال إلى شؤون الطلاب",
         },
       };
     } else if (hasRecordAttendanceIntent && studentToRecordAttendance) {
       action = {
-        type: "CONFIRM_RECORD_ATTENDANCE",
+        type: "NAVIGATE_AND_HIGHLIGHT",
+        title: `الانتقال إلى التحضير لتسجيل حالة: ${studentToRecordAttendance.name}`,
         data: {
+          tab: "attendance",
+          tabName: "قسم الحضور والغياب",
           studentId: studentToRecordAttendance.id,
-          studentName: studentToRecordAttendance.name,
-          halaqahName: studentToRecordAttendance.halaqahName || "الحلقة",
-          status: targetAttendanceStatus,
+          highlightId: studentToRecordAttendance.id,
+          searchQuery: studentToRecordAttendance.name,
+          description: `المساعد للقراءة فقط؛ انتقل إلى شاشة التحضير لتسجيل (${targetAttendanceStatus}) للطالب ${studentToRecordAttendance.name}.`,
+          buttonLabel: "الانتقال إلى قسم التحضير",
         },
       };
     } else if (hasDeleteHalaqahIntent && halaqahToDelete) {
       action = {
-        type: "CONFIRM_DELETE_HALAQAH",
+        type: "NAVIGATE_AND_HIGHLIGHT",
+        title: `الانتقال إلى إعدادات الحلقة: ${halaqahToDelete.name}`,
         data: {
-          halaqahId: halaqahToDelete.id,
-          halaqahName: halaqahToDelete.name,
+          tab: "settings",
+          subTab: "halaqahs",
+          tabName: "إعدادات الحلقات",
+          highlightId: halaqahToDelete.id,
+          itemId: halaqahToDelete.id,
+          description: `المساعد للقراءة فقط؛ انتقل إلى إعدادات الحلقات لمراجعة حلقة ${halaqahToDelete.name}.`,
+          buttonLabel: "الانتقال إلى إدارة الحلقات",
         },
       };
     } else if (hasAddHalaqahIntent) {
       action = {
-        type: "CONFIRM_ADD_HALAQAH",
+        type: "NAVIGATE_AND_HIGHLIGHT",
+        title: "الانتقال إلى قسم إدارة الحلقات",
         data: {
-          suggestedName: newHalaqahCandidateName || "حلقة جديدة",
+          tab: "settings",
+          subTab: "halaqahs",
+          tabName: "إعدادات الحلقات",
+          description: `المساعد للقراءة فقط؛ يمكنك إضافة حلقة ${newHalaqahCandidateName || "جديدة"} من قسم الإعدادات والحلقات.`,
+          buttonLabel: "الانتقال إلى إدارة الحلقات",
         },
       };
     } else if (hasRegisterIntent) {
       action = {
-        type: "SHOW_REGISTRATION_SURVEY",
+        type: "NAVIGATE_AND_HIGHLIGHT",
+        title: extractedName ? `إضافة الطالب: ${extractedName}` : "الانتقال إلى شؤون الطلاب لإضافة طالب",
         data: {
-          studentName: extractedName,
-          defaultPassword: "123",
-          suggestedHalaqahId: detectedHalaqahId || (halaqahsList[0]?.id || ""),
-          suggestedHalaqahName: detectedHalaqahName || (halaqahsList[0]?.name || ""),
+          tab: "students",
+          tabName: "قسم شؤون الطلاب",
+          searchQuery: extractedName || "",
+          description: "المساعد للقراءة فقط؛ انتقل إلى قسم شؤون الطلاب لإضافة الطالب الجديد واختيار حلقته.",
+          buttonLabel: "الانتقال إلى قسم شؤون الطلاب",
         },
       };
     } else if (hasPlanSettingsInquiryIntent) {
@@ -7597,40 +7731,17 @@ ${comparisonProfiles
           metrics,
         },
       };
-    } else if (hasCreateCertificateTemplateIntent) {
+    } else if (hasCreateCertificateTemplateIntent || hasGenerateCertificatesIntent) {
       action = {
-        type: "CREATE_CERTIFICATE_TEMPLATE",
-        title: `قالب شهادة: ${customTemplateTitle}`,
+        type: "NAVIGATE_AND_HIGHLIGHT",
+        title: hasCreateCertificateTemplateIntent
+          ? `الانتقال إلى قسم الشهادات (${customTemplateTitle})`
+          : "الانتقال إلى قسم الشهادات والتكريم",
         data: {
-          name: `قالب ${customTemplateTitle} (المنصة)`,
-          title: customTemplateTitle,
-          occasion: "شكر وتقدير وتميز",
-          occasionText: customTemplateOccasionText,
-          bgStyle: "royal_emerald",
-          accentColor: "#fbbf24",
-          isPlatformGenerated: true,
-          complexId: complex.id || undefined,
-        },
-      };
-    } else if (hasGenerateCertificatesIntent) {
-      action = {
-        type: "GENERATE_CERTIFICATES",
-        title: "صنع وإصدار الشهادات التقديرية",
-        data: {
-          occasion: "شكر وتقدير وتميز",
-          occasionText: "تقديراً لجهوده المباركة وتفوقه في حفظ وتلاوة القرآن الكريم",
-          certificateTitle: "شكر وتقدير",
-          templateId: "platform_emerald_royal",
-          students: certificateCandidateStudents.map((s: any) => ({
-            id: s.id,
-            name: s.name,
-            halaqahId: s.halaqahId,
-            halaqahName: s.halaqahName || "الحلقة",
-            complexId: s.complexId || complex.id,
-            complexName: s.complexName || complexName,
-            totalPoints: s.totalPoints || 0,
-            level: s.level || "متوسط",
-          })),
+          tab: "certificates",
+          tabName: "قسم الشهادات والتكريم",
+          description: "المساعد للقراءة فقط؛ انتقل مباشرة إلى قسم الشهادات لإصدار الشهادات وتخصيص القوالب والختم.",
+          buttonLabel: "الانتقال إلى قسم الشهادات",
         },
       };
     } else if (hasRecitationInquiryIntent && studentForEvaluationInquiry) {
@@ -7810,27 +7921,15 @@ ${comparisonProfiles
           halaqahs: Object.values(halaqahMap),
         },
       };
-    } else if (lowerMsg.includes("كم وجه") || lowerMsg.includes("تسميع") || lowerMsg.includes("أوجه")) {
+    } else if (hasNavigateIntent && targetNavigateTab && isTabAllowedForAssistantRole(targetNavigateTab)) {
       action = {
-        type: "SHOW_CHART",
-        chartType: "recitation_breakdown",
-        title: "توزيع الأوجه المسمعة اليوم",
+        type: "NAVIGATE_AND_HIGHLIGHT",
+        title: `الانتقال إلى ${targetNavigateTabName || targetNavigateTab}`,
         data: {
-          totalPages: metrics.totalRecitedPagesToday,
-          newPages: metrics.totalNewPagesToday,
-          reviewPages: metrics.totalReviewPagesToday,
-        },
-      };
-    } else if ((lowerMsg.includes("حضور") || lowerMsg.includes("غياب") || lowerMsg.includes("نسبة")) && !hasStudentAttendanceInquiryIntent && !hasStudentReportIntent) {
-      action = {
-        type: "SHOW_CHART",
-        chartType: "attendance_breakdown",
-        title: "نسب الحضور والغياب لليوم",
-        data: {
-          present: metrics.presentCount,
-          absent: metrics.absentCount,
-          excused: metrics.excusedCount,
-          late: metrics.lateCount,
+          tab: targetNavigateTab,
+          tabName: targetNavigateTabName || targetNavigateTab,
+          description: `تفضل بالانتقال المباشر إلى ${targetNavigateTabName || "القسم المطلوب"} بنقرة واحدة أدناه.`,
+          buttonLabel: `الانتقال إلى ${targetNavigateTabName || "القسم"}`,
         },
       };
     } else if (hasCoachingIntent && candidateStudentForCoaching && !deleteItemTarget && !hasDeleteStudentIntent && !hasStudentReportIntent) {
@@ -7845,51 +7944,17 @@ ${comparisonProfiles
           currentSurah: candidateStudentForCoaching.currentSurahName || "الفاتحة",
           currentAyah: candidateStudentForCoaching.currentAyah || 1,
           dailyTarget: candidateStudentForCoaching.dailyNewTarget || "نصف وجه",
-          totalPoints: typeof candidateStudentForCoaching.points === 'number' ? candidateStudentForCoaching.points : candidateStudentForCoaching.totalPoints || 0,
+          totalPoints: roundMax2(typeof candidateStudentForCoaching.points === 'number' ? candidateStudentForCoaching.points : candidateStudentForCoaching.totalPoints || 0),
           attendanceRate: studentWeekPct,
           overallAttendanceRate: studentOverallPct,
           parentPhone: candidateStudentForCoaching.parentPhone || candidateStudentForCoaching.phone || "",
         }
       };
-    } else if (hasLatestStudentIntent && candidateRecentStudents.length > 0) {
-      action = {
-        type: "SHOW_DATA_TABLE",
-        title: "كشف أحدث الطلاب المنضمين للمنظومة",
-        tableType: "custom_students_progress",
-        data: {
-          complexName,
-          totalStudents: candidateRecentStudents.length,
-          students: candidateRecentStudents.map((s: any) => ({
-            id: s.id,
-            name: s.name,
-            halaqahName: s.halaqahName || "الحلقة القرآنية",
-            level: s.level || "متوسط",
-            currentPosition: `سورة ${s.currentSurahName || 'الفاتحة'} (آية ${s.currentAyah || 1})`,
-            dailyTarget: s.dailyNewTarget || "نصف وجه",
-            totalPoints: typeof s.points === 'number' ? s.points : (s.totalPoints || 0),
-            createdAt: s.createdAt,
-          })),
-        },
-      };
-    } else if (hasStudentCountIntent && studentsList.length > 0) {
-      action = {
-        type: "SHOW_DATA_TABLE",
-        title: `كشف إجمالي طلاب المنظومة (${studentsList.length} طالباً)`,
-        tableType: "custom_students_progress",
-        data: {
-          complexName,
-          totalStudents: studentsList.length,
-          students: studentsList.slice(0, 15).map((s: any) => ({
-            id: s.id,
-            name: s.name,
-            halaqahName: s.halaqahName || "الحلقة القرآنية",
-            level: s.level || "متوسط",
-            currentPosition: `سورة ${s.currentSurahName || 'الفاتحة'} (آية ${s.currentAyah || 1})`,
-            dailyTarget: s.dailyNewTarget || "نصف وجه",
-            totalPoints: typeof s.points === 'number' ? s.points : (s.totalPoints || 0),
-          })),
-        },
-      };
+    }
+
+    // Enforce server-side RBAC on navigation targets & developer-only database sections
+    if (action?.data?.tab && !isTabAllowedForAssistantRole(action.data.tab)) {
+      action = null;
     }
 
     const coachingSuggestions = hasCoachingIntent ? [
@@ -8022,7 +8087,7 @@ app.post("/api/gemini/segment-recording", async (req, res) => {
     }
 
     // Attempt Gemini AI if API key is available
-    if (process.env.GEMINI_API_KEY) {
+    if (hasServerGeminiKey(req)) {
       try {
         const versesListText = verses
           .map((v, i) => `[الآية ${i + 1}]: ${v}`)
@@ -8067,7 +8132,8 @@ ${versesListText}
   ]
 }`;
 
-        const geminiRes = await ai.models.generateContent({
+        const { clientKey, strictKeyOnly } = getRequestGeminiParams(req);
+        const geminiRes = await getEffectiveGenAI(clientKey, strictKeyOnly).models.generateContent({
           model: "gemini-3.8-flash",
           contents: prompt,
           config: {
@@ -8201,7 +8267,10 @@ app.post("/api/gemini/student-diagnostic-interview", async (req, res) => {
 }`;
 
     let replyJson: any = null;
-    const aiText = await generateGeminiContentWithFallback(ai, prompt, { responseMimeType: "application/json" });
+    const { clientKey, strictKeyOnly } = getRequestGeminiParams(req);
+    const aiText = hasServerGeminiKey(req)
+      ? await generateGeminiContentWithFallback(null, prompt, { responseMimeType: "application/json" }, clientKey, strictKeyOnly)
+      : "";
     if (aiText) {
       try {
         replyJson = JSON.parse(aiText);
@@ -8327,7 +8396,10 @@ app.post("/api/gemini/calculate-khatmah-plan", async (req, res) => {
 }`;
 
     let resultJson: any = null;
-    const aiText = await generateGeminiContentWithFallback(ai, prompt, { responseMimeType: "application/json" });
+    const { clientKey, strictKeyOnly } = getRequestGeminiParams(req);
+    const aiText = hasServerGeminiKey(req)
+      ? await generateGeminiContentWithFallback(null, prompt, { responseMimeType: "application/json" }, clientKey, strictKeyOnly)
+      : "";
     if (aiText) {
       try {
         resultJson = JSON.parse(aiText);

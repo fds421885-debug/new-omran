@@ -242,37 +242,37 @@ export const LoginModal: React.FC<LoginModalProps> = ({
         }
       }
 
-      let customComplexes = complexes.filter(c => c.databaseConfig?.isCustom && c.databaseConfig?.projectId);
-      if (customComplexes.length === 0) {
+      let targetComplexList = complexes;
+      if (targetComplexList.length === 0) {
         try {
-          const cloudComplexes = await OmranDataService.loadComplexes();
-          customComplexes = cloudComplexes.filter(c => c.databaseConfig?.isCustom && c.databaseConfig?.projectId);
+          targetComplexList = await OmranDataService.loadComplexes();
         } catch {}
       }
 
-      if (customComplexes.length > 0) {
-        try {
-          const result = await OmranDataService.authenticateUserAcrossDatabases(cleanUser, cleanPass, customComplexes);
-          if (result) {
-            FirebaseAuthService.upgradeAndSignIn({
-              username: result.user.username,
-              plainPassword: cleanPass,
-              role: result.user.role,
-              displayName: result.user.username,
-              studentId: result.user.studentId,
-              teacherId: result.user.teacherId,
-              complexId: result.targetComplex.id
-            }).catch(() => {});
+      try {
+        const result = await OmranDataService.authenticateUserAcrossDatabases(cleanUser, cleanPass, targetComplexList);
+        if (result) {
+          const resolvedComplexId = result.user.complexId || result.targetComplex?.id;
+          const resolvedHalaqahId = result.user.halaqahId || result.halaqahId;
+          FirebaseAuthService.upgradeAndSignIn({
+            username: result.user.username,
+            plainPassword: cleanPass,
+            role: result.user.role,
+            displayName: result.user.username,
+            studentId: result.user.studentId,
+            teacherId: result.user.teacherId,
+            complexId: resolvedComplexId
+          }).catch(() => {});
 
-            onLoginSuccess({
-              ...result.user,
-              complexId: result.targetComplex.id
-            });
-            return;
-          }
-        } catch (crossAuthErr) {
-          console.warn('[LoginModal] Cross-database login check notice:', crossAuthErr);
+          onLoginSuccess({
+            ...result.user,
+            complexId: resolvedComplexId,
+            halaqahId: resolvedHalaqahId
+          } as any);
+          return;
         }
+      } catch (crossAuthErr) {
+        console.warn('[LoginModal] Cross-database login check notice:', crossAuthErr);
       }
 
       if (hasCandidateInPrimary) {

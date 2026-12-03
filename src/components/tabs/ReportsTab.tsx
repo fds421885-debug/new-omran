@@ -27,9 +27,12 @@ import {
   Send,
   Copy,
   BookmarkCheck,
-  Loader2
+  Loader2,
+  Stamp,
+  Upload,
+  Trash2
 } from 'lucide-react';
-import { Student, AttendanceRecord, StudentEvaluation, AppSettings, getStudentParentPhone, QuranComplex, LibraryDocument } from '../../types';
+import { Student, AttendanceRecord, StudentEvaluation, AppSettings, getStudentParentPhone, QuranComplex, LibraryDocument, Halaqah } from '../../types';
 import { getSurahInfo } from '../../data/quranData';
 import { calculateStudentCompletedPages } from '../../data/quranPagesData';
 import { ReportsChartsView } from './ReportsChartsView';
@@ -39,13 +42,16 @@ import {
   CustomReportFields
 } from '../reports/PrintableQuranicReport';
 import { resolveLightTheme } from '../../lib/themeUtils';
+import { compressImageToDataUrl } from '../../lib/imageCompressor';
 
 interface ReportsTabProps {
   students: Student[];
+  halaqahs?: Halaqah[];
   attendance: AttendanceRecord[];
   evaluations: StudentEvaluation[];
   settings: AppSettings;
   onUpdateSettings?: (settings: AppSettings) => Promise<void>;
+  onSaveComplex?: (complex: QuranComplex) => Promise<void>;
   teacherName?: string;
   activeComplex?: QuranComplex | null;
   certificates?: any[];
@@ -57,10 +63,12 @@ interface ReportsTabProps {
 
 export const ReportsTab: React.FC<ReportsTabProps> = ({
   students,
+  halaqahs = [],
   attendance,
   evaluations,
   settings,
   onUpdateSettings,
+  onSaveComplex,
   teacherName,
   activeComplex,
   onSaveLibraryDoc
@@ -115,6 +123,101 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
   const [studentSearchQuery, setStudentSearchQuery] = useState('');
   const [isSavingReportToLibrary, setIsSavingReportToLibrary] = useState(false);
 
+  // Stamp Modal state
+  const [isStampModalOpen, setIsStampModalOpen] = useState(false);
+  const [isSavingStamp, setIsSavingStamp] = useState(false);
+  const [stampError, setStampError] = useState<string | null>(null);
+
+  const effectiveStampUrl = (activeComplex?.stampUrl || settings?.themeStampUrl || settings?.stampUrl || '').trim();
+  const isStampEnabled = Boolean(
+    effectiveStampUrl &&
+    (activeComplex ? activeComplex.stampEnabled === true : settings?.stampEnabled === true)
+  );
+
+  const resolveStudentHalaqahName = (std?: Student): string => {
+    if (std) {
+      const matched = std.halaqahId ? halaqahs.find(h => h.id === std.halaqahId)?.name : undefined;
+      if (matched && matched.trim()) return matched.trim();
+      if (std.halaqahName && std.halaqahName.trim() && std.halaqahName.trim() !== 'الحلقة القرآنية') {
+        return std.halaqahName.trim();
+      }
+    }
+    if (halaqahs.length === 1 && halaqahs[0]?.name) return halaqahs[0].name;
+    return settings.halaqahName || 'غير محددة';
+  };
+
+  const handleUploadStampFile = async (file: File) => {
+    setStampError(null);
+    if (file.size > 5 * 1024 * 1024) {
+      setStampError('حجم صورة الختم يجب ألا يتجاوز 5 ميجابايت.');
+      return;
+    }
+    setIsSavingStamp(true);
+    try {
+      let compressed = '';
+      try {
+        compressed = await compressImageToDataUrl(file, 512, 512, 0.88);
+      } catch {
+        compressed = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result || ''));
+          reader.onerror = () => reject(new Error('تعذر قراءة ملف الصورة'));
+          reader.readAsDataURL(file);
+        });
+      }
+      if (!compressed) throw new Error('ملف الصورة غير صالح');
+
+      if (activeComplex && onSaveComplex) {
+        await onSaveComplex({
+          ...activeComplex,
+          stampUrl: compressed,
+          stampEnabled: true,
+          updatedAt: new Date().toISOString()
+        });
+      }
+      if (onUpdateSettings) {
+        await onUpdateSettings({
+          ...settings,
+          themeStampUrl: compressed,
+          stampUrl: compressed,
+          stampEnabled: true
+        });
+      }
+    } catch (err: any) {
+      setStampError(err?.message || 'تعذر حفظ صورة الختم.');
+    } finally {
+      setIsSavingStamp(false);
+    }
+  };
+
+  const handleDisableStamp = async () => {
+    setStampError(null);
+    setIsSavingStamp(true);
+    try {
+      if (activeComplex && onSaveComplex) {
+        await onSaveComplex({
+          ...activeComplex,
+          stampUrl: undefined,
+          stampEnabled: false,
+          updatedAt: new Date().toISOString()
+        });
+      }
+      if (onUpdateSettings) {
+        await onUpdateSettings({
+          ...settings,
+          themeStampUrl: '',
+          stampUrl: '',
+          stampEnabled: false
+        });
+      }
+      setIsStampModalOpen(false);
+    } catch (err: any) {
+      setStampError(err?.message || 'تعذر إلغاء الختم.');
+    } finally {
+      setIsSavingStamp(false);
+    }
+  };
+
   const handleSavePeriodicReportToLibrary = async () => {
     if (!onSaveLibraryDoc || isSavingReportToLibrary) return;
     setIsSavingReportToLibrary(true);
@@ -122,7 +225,7 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
       const todayIso = new Date().toISOString().split('T')[0];
       const todayArabic = new Intl.DateTimeFormat('ar-SA', { dateStyle: 'long' }).format(new Date());
       const complexTitle = activeComplex?.name || settings.complexName || 'مجمع تحفيظ القرآن الكريم';
-      const halaqahTitle = settings.halaqahName || 'الحلقة القرآنية';
+      const halaqahTitle = halaqahs.length === 1 ? halaqahs[0].name : (halaqahs.length > 1 ? `جميع الحلقات (${halaqahs.length})` : (settings.halaqahName || 'الحلقة القرآنية'));
       const supervisorTeacher = teacherName || settings.teacherName || 'معلم الحلقة';
 
       const rowsHtml = students
@@ -315,7 +418,7 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
       const evalScore = latestEval ? (Object.values(latestEval.criteriaValues || {})[0] || 'متقن') : 'منتظم';
 
       msg += `⭐ *الطالب (${idx + 1}): ${st.name}*\n`;
-      msg += `📖 الحلقة: ${st.halaqahName || settings.halaqahName}\n`;
+      msg += `📖 الحلقة: ${resolveStudentHalaqahName(st)}\n`;
 
       if (customFields.includeMemorization) {
         msg += `• الحفظ الجديد: ${recData.latestNew}\n`;
@@ -428,6 +531,44 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
               <span>{isSavingReportToLibrary ? 'جاري الحفظ...' : 'حفظ في المكتبة'}</span>
             </button>
           )}
+
+          {/* Stamp Management Button */}
+          <button
+            type="button"
+            onClick={() => {
+              setStampError(null);
+              setIsStampModalOpen(true);
+            }}
+            className="px-4 py-2.5 rounded-2xl border-2 border-b-4 text-xs font-black flex items-center gap-2 shadow-md transition-all cursor-pointer active:translate-y-0.5 hover:brightness-95"
+            style={{
+              backgroundColor: isStampEnabled ? lightTheme.accentSoft : themeSecondary,
+              borderColor: isStampEnabled ? themeAccent : themeBorder,
+              borderBottomColor: isStampEnabled ? themeAccentShadow : themeBorderBottom,
+              color: isStampEnabled ? lightTheme.accentInk : themeText
+            }}
+            title="إعدادات ختم المجمع في التقارير والشهادات"
+          >
+            <Stamp className="w-4 h-4" style={{ color: isStampEnabled ? themeAccent : themeSubtext }} />
+            <span>الختم</span>
+            <span
+              className="px-2 py-0.5 rounded-full text-[10px] font-black border"
+              style={
+                isStampEnabled
+                  ? {
+                      backgroundColor: themeAccent,
+                      color: themeContrastText,
+                      borderColor: themeAccent
+                    }
+                  : {
+                      backgroundColor: themeCard,
+                      color: themeSubtext,
+                      borderColor: themeBorder
+                    }
+              }
+            >
+              {isStampEnabled ? 'مفعّل' : 'مقفول'}
+            </span>
+          </button>
 
           {/* Custom Report Builder Button with Duolingo 3D styling */}
           <button
@@ -715,7 +856,7 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
                       السجل القرآني الشامل: {student.name || 'طالب'}
                     </h3>
                     <p className="text-xs font-bold" style={{ color: themeSubtext }}>
-                      المستوى: {student.level} • هاتف ولي الأمر: {getStudentParentPhone(student) || 'غير مسجل'} • الحلقة: {student.halaqahName || settings.halaqahName}
+                      المستوى: {student.level} • هاتف ولي الأمر: {getStudentParentPhone(student) || 'غير مسجل'} • الحلقة: {resolveStudentHalaqahName(student)}
                     </p>
                   </div>
                 </div>
@@ -1428,7 +1569,7 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
       {/* MODAL 4: FORMATTED TEXT MESSAGE REPORT PREVIEW & SEND                    */}
       {/* ========================================================================= */}
       {isTextMessageModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-md p-4 overflow-y-auto">
+        <div className="fixed inset-0 z-[10050] flex items-center justify-center bg-black/75 backdrop-blur-md p-4 overflow-y-auto">
           <div
             className="border-2 border-b-4 rounded-3xl w-full max-w-2xl flex flex-col shadow-2xl overflow-hidden text-right"
             style={{ backgroundColor: themeCard, borderColor: themeBorder, borderBottomColor: themeBorderBottom }}
@@ -1572,6 +1713,7 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
           }}
           documentType={printDocumentType}
           students={students}
+          halaqahs={halaqahs}
           selectedStudent={studentForPrint}
           selectedStudentIds={targetStudentIdsForPrint}
           customFields={customFields}
@@ -1584,6 +1726,143 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
           getStudentLatestRecitations={getStudentLatestRecitations}
           onSaveDocument={onSaveLibraryDoc}
         />
+      )}
+
+      {/* ========================================================================= */}
+      {/* MODAL 5: STAMP MANAGEMENT MODAL (الختم الرسمي للمجمع)                    */}
+      {/* ========================================================================= */}
+      {isStampModalOpen && (
+        <div className="fixed inset-0 z-[10050] flex items-center justify-center bg-black/75 backdrop-blur-md p-4 overflow-y-auto">
+          <div
+            className="border-2 border-b-4 rounded-3xl w-full max-w-md flex flex-col shadow-2xl overflow-hidden text-right animate-fadeIn"
+            style={{ backgroundColor: themeCard, borderColor: themeBorder, borderBottomColor: themeBorderBottom }}
+          >
+            <div
+              className="px-5 py-4 border-b flex items-center justify-between gap-3"
+              style={{ backgroundColor: themePrimary, borderColor: themeBorder }}
+            >
+              <div className="flex items-center gap-2.5">
+                <div
+                  className="w-10 h-10 rounded-xl border flex items-center justify-center"
+                  style={{
+                    backgroundColor: lightTheme.accentSoft,
+                    borderColor: lightTheme.accentSoftBorder,
+                    color: lightTheme.accentInk
+                  }}
+                >
+                  <Stamp className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-black font-heading" style={{ color: themeText }}>
+                    إعدادات الختم الرسمي للمجمع
+                  </h3>
+                  <p className="text-[11px] font-bold" style={{ color: themeSubtext }}>
+                    يتحكم في ظهور الختم أسفل التقارير والشهادات
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsStampModalOpen(false)}
+                className="p-2 rounded-xl cursor-pointer transition-colors hover:opacity-80"
+                style={{ backgroundColor: themeSecondary, color: themeSubtext }}
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4">
+              <div
+                className="p-4 rounded-2xl border-2 flex items-center gap-4"
+                style={{ backgroundColor: themeSecondary, borderColor: themeBorder }}
+              >
+                <div
+                  className="w-20 h-20 rounded-full border-2 border-dashed flex items-center justify-center overflow-hidden shrink-0"
+                  style={{
+                    backgroundColor: themeCard,
+                    borderColor: isStampEnabled ? themeAccent : themeBorder
+                  }}
+                >
+                  {isStampEnabled && effectiveStampUrl ? (
+                    <img src={effectiveStampUrl} alt="ختم المجمع" className="w-full h-full object-contain" />
+                  ) : (
+                    <Stamp className="w-7 h-7 opacity-40" style={{ color: themeSubtext }} />
+                  )}
+                </div>
+
+                <div className="flex-1 space-y-1">
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-black" style={{ color: themeText }}>حالة الختم الحالية:</span>
+                    <span
+                      className="px-2.5 py-0.5 rounded-full text-[11px] font-black border"
+                      style={
+                        isStampEnabled
+                          ? {
+                              backgroundColor: themeAccent,
+                              color: themeContrastText,
+                              borderColor: themeAccent
+                            }
+                          : {
+                              backgroundColor: themeCard,
+                              color: themeSubtext,
+                              borderColor: themeBorder
+                            }
+                      }
+                    >
+                      {isStampEnabled ? 'مفعّل ويظهر' : 'مقفول'}
+                    </span>
+                  </div>
+                  <p className="text-[11px] font-bold leading-relaxed" style={{ color: themeSubtext }}>
+                    {isStampEnabled
+                      ? 'الختم مفعّل الآن وسيظهر أسفل الشهادات والتقارير الرسمية للمجمع.'
+                      : 'الختم مقفول تلقائياً؛ لن يظهر أي ختم في أسفل الشهادات أو التقارير إلا بعد رفع ختم وتفعيله.'}
+                  </p>
+                </div>
+              </div>
+
+              {stampError && (
+                <div className="p-3 rounded-xl border border-rose-500/40 bg-rose-500/10 text-rose-500 text-xs font-bold">
+                  {stampError}
+                </div>
+              )}
+
+              <div className="flex flex-col sm:flex-row gap-2.5">
+                <label
+                  className={`flex-1 py-3 px-4 rounded-2xl border-2 border-b-4 font-black text-xs flex items-center justify-center gap-2 shadow-md transition-all cursor-pointer hover:brightness-110 ${isSavingStamp ? 'opacity-60 pointer-events-none' : ''}`}
+                  style={{
+                    backgroundColor: themeAccent,
+                    borderColor: themeAccent,
+                    borderBottomColor: themeAccentShadow,
+                    color: themeContrastText
+                  }}
+                >
+                  {isSavingStamp ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
+                  <span>{isStampEnabled ? 'تغيير ورفع ختم جديد' : 'رفع وتفعيل ختم المجمع'}</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={async (e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = '';
+                      if (file) await handleUploadStampFile(file);
+                    }}
+                  />
+                </label>
+
+                <button
+                  type="button"
+                  disabled={isSavingStamp || !isStampEnabled}
+                  onClick={handleDisableStamp}
+                  className="py-3 px-4 rounded-2xl border-2 border-b-4 font-black text-xs flex items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed bg-rose-500/15 border-rose-500/40 border-b-rose-600 text-rose-600 hover:bg-rose-500/25"
+                >
+                  <Trash2 className="w-4 h-4" />
+                  <span>إلغاء الختم</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

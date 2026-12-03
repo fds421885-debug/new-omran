@@ -59,202 +59,39 @@ function pruneIdempotencyKeys() {
 }
 
 /**
- * Execute Batch Attendance Updates safely with per-record results
+ * Batch Attendance Updates are disabled — the AI assistant is strictly read-only.
  */
 export async function executeBatchAttendanceUpdate(
   operations: BatchAttendanceOperation[],
-  user: SearchUserContext,
-  allStudentsPool: any[],
-  currentAttendanceRecords: any[],
+  _user: SearchUserContext,
+  _allStudentsPool: any[],
+  _currentAttendanceRecords: any[],
   idempotencyKey?: string,
-  onPersistRecords?: (updatedRecords: any[]) => Promise<void>
+  _onPersistRecords?: (updatedRecords: any[]) => Promise<void>
 ): Promise<BatchExecutionResponse> {
   pruneIdempotencyKeys();
 
-  if (idempotencyKey && executedIdempotencyKeys.has(idempotencyKey)) {
-    const cached = executedIdempotencyKeys.get(idempotencyKey)!;
-    return {
-      ...cached.response,
-      summaryMessage: `${cached.response.summaryMessage} (تم التحقق: تم تنفيذ هذه العملية مسبقاً بنفس المفتاح الفريد لمنع التكرار).`
-    };
-  }
+  const deniedItems: BatchOperationResultItem[] = (operations || []).map(op => ({
+    studentId: op.studentId,
+    studentName: op.studentName || 'طالب',
+    date: op.date,
+    oldValue: 'للقراءة فقط',
+    newValue: op.status,
+    success: false,
+    error: 'المساعد الذكي للقراءة والاستعلام فقط؛ يرجى تنفيذ التعديل من قسم التحضير مباشرة.'
+  }));
 
-  // 1. Role verification: guest, student, parent CANNOT modify attendance!
-  if (!user || user.role === 'guest' || user.role === 'student' || user.role === 'parent') {
-    const deniedItems: BatchOperationResultItem[] = operations.map(op => ({
-      studentId: op.studentId,
-      studentName: op.studentName || 'طالب',
-      date: op.date,
-      oldValue: 'غير معروف',
-      newValue: op.status,
-      success: false,
-      error: 'غير مصرح: حسابك لا يملك صلاحية تعديل سجلات الحضور.'
-    }));
-
-    return {
-      operationType: 'update_attendance',
-      idempotencyKey,
-      totalRequested: operations.length,
-      successCount: 0,
-      failureCount: operations.length,
-      isAllSuccess: false,
-      isPartial: false,
-      summaryMessage: 'فشلت العملية: ليس لديك صلاحية تعديل الحضور.',
-      results: deniedItems
-    };
-  }
-
-  const { authorized: authorizedStudents } = filterStudentsByPermissions(allStudentsPool, user);
-  const authorizedIds = new Set(authorizedStudents.map(s => s.id));
-
-  const results: BatchOperationResultItem[] = [];
-  const updatedRecordsList = [...currentAttendanceRecords];
-  let successCount = 0;
-  let failureCount = 0;
-
-  for (const op of operations) {
-    const student = allStudentsPool.find(s => s.id === op.studentId);
-    const studentName = student?.name || op.studentName || op.studentId;
-
-    if (!student) {
-      results.push({
-        studentId: op.studentId,
-        studentName,
-        date: op.date,
-        oldValue: 'غير مسجل',
-        newValue: op.status,
-        success: false,
-        error: 'الطالب غير موجود في قاعدة البيانات.'
-      });
-      failureCount++;
-      continue;
-    }
-
-    if (!authorizedIds.has(op.studentId)) {
-      results.push({
-        studentId: op.studentId,
-        studentName,
-        date: op.date,
-        oldValue: 'محمي',
-        newValue: op.status,
-        success: false,
-        error: 'الطالب يقع خارج نطاق الحلقات المصرح لك بإدارتها.'
-      });
-      failureCount++;
-      continue;
-    }
-
-    // Valid status check
-    const validStatuses = ['حاضر', 'غائب', 'معتذر', 'متأخر'];
-    if (!validStatuses.includes(op.status)) {
-      results.push({
-        studentId: op.studentId,
-        studentName,
-        date: op.date,
-        oldValue: 'غير محدد',
-        newValue: op.status,
-        success: false,
-        error: `حالة حضور غير صالحة: «${op.status}». الحالات المعتمدة: حاضر، غائب، معتذر، متأخر.`
-      });
-      failureCount++;
-      continue;
-    }
-
-    // Find existing attendance record on that date
-    const existingIndex = updatedRecordsList.findIndex(
-      r => r.studentId === op.studentId && r.date === op.date
-    );
-
-    const oldStatus = existingIndex >= 0 ? updatedRecordsList[existingIndex].status : 'غير مسجل';
-
-    if (existingIndex >= 0) {
-      // Update existing record in-place to prevent duplication
-      updatedRecordsList[existingIndex] = {
-        ...updatedRecordsList[existingIndex],
-        status: op.status,
-        notes: op.notes || updatedRecordsList[existingIndex].notes || '',
-        updatedAt: new Date().toISOString(),
-        updatedBy: user.username || user.name || 'AI Assistant'
-      };
-    } else {
-      // Create new record
-      updatedRecordsList.push({
-        id: `att_${Date.now()}_${op.studentId}`,
-        studentId: op.studentId,
-        date: op.date,
-        status: op.status,
-        notes: op.notes || '',
-        createdAt: new Date().toISOString(),
-        createdBy: user.username || user.name || 'AI Assistant'
-      });
-    }
-
-    results.push({
-      studentId: op.studentId,
-      studentName,
-      date: op.date,
-      oldValue: oldStatus,
-      newValue: op.status,
-      success: true
-    });
-    successCount++;
-  }
-
-  // Persist if handler provided
-  if (onPersistRecords && successCount > 0) {
-    try {
-      await onPersistRecords(updatedRecordsList);
-    } catch (persistErr: any) {
-      // If persistence fails, mark all as failed! Never claim false success!
-      const errorMsg = persistErr?.message || 'تعذر الحفظ في قاعدة البيانات.';
-      const rollbackResults = results.map(r => ({
-        ...r,
-        success: false,
-        error: errorMsg
-      }));
-      return {
-        operationType: 'update_attendance',
-        idempotencyKey,
-        totalRequested: operations.length,
-        successCount: 0,
-        failureCount: operations.length,
-        isAllSuccess: false,
-        isPartial: false,
-        summaryMessage: `تعذر حفظ التعديلات في قاعدة البيانات: ${errorMsg}`,
-        results: rollbackResults
-      };
-    }
-  }
-
-  const isAllSuccess = failureCount === 0 && successCount > 0;
-  const isPartial = successCount > 0 && failureCount > 0;
-
-  let summaryMessage = '';
-  if (isAllSuccess) {
-    summaryMessage = `تم بنجاح تعديل ${successCount} سجلات حضور للطلاب المحددين.`;
-  } else if (isPartial) {
-    summaryMessage = `تم تعديل ${successCount} سجلات بنجاح، بينما تعذر تعديل ${failureCount} سجلات لوجود قيود صلاحيات أو أخطاء.`;
-  } else {
-    summaryMessage = `فشلت جميع العمليات (${failureCount} سجلات تعذر تعديلها).`;
-  }
-
-  const response: BatchExecutionResponse = {
+  return {
     operationType: 'update_attendance',
     idempotencyKey,
-    totalRequested: operations.length,
-    successCount,
-    failureCount,
-    isAllSuccess,
-    isPartial,
-    summaryMessage,
-    results
+    totalRequested: deniedItems.length,
+    successCount: 0,
+    failureCount: deniedItems.length,
+    isAllSuccess: false,
+    isPartial: false,
+    summaryMessage: 'المساعد الذكي يعمل بوضع القراءة والاستعلام فقط ولا ينفذ أي تعديل على قاعدة البيانات. يمكنك استخدام زر الاختصار للانتقال إلى قسم الحضور والغياب.',
+    results: deniedItems
   };
-
-  if (idempotencyKey) {
-    executedIdempotencyKeys.set(idempotencyKey, { timestamp: Date.now(), response });
-  }
-
-  return response;
 }
 
 export const ASSISTANT_TOOLS_DEFINITIONS = [
@@ -282,30 +119,6 @@ export const ASSISTANT_TOOLS_DEFINITIONS = [
         studentName: { type: 'STRING' },
       },
       required: ['studentId'],
-    },
-  },
-  {
-    name: 'batch_update_attendance',
-    description: 'تعديل أو رصد الحضور والغياب لمجموعة محددة من الطلاب مع تقرير مفصل لكل سجل ومفتاح فريد لمنع التكرار.',
-    parameters: {
-      type: 'OBJECT',
-      properties: {
-        operations: {
-          type: 'ARRAY',
-          items: {
-            type: 'OBJECT',
-            properties: {
-              studentId: { type: 'STRING' },
-              date: { type: 'STRING' },
-              status: { type: 'STRING', enum: ['حاضر', 'غائب', 'معتذر', 'متأخر'] },
-              notes: { type: 'STRING' },
-            },
-            required: ['studentId', 'date', 'status'],
-          },
-        },
-        idempotencyKey: { type: 'STRING' },
-      },
-      required: ['operations'],
     },
   },
 ];
@@ -344,13 +157,11 @@ export async function executeAssistantTool(
     }
 
     case 'batch_update_attendance': {
-      return executeBatchAttendanceUpdate(
-        params.operations || [],
-        user,
-        students,
-        context.attendance || [],
-        params.idempotencyKey
-      );
+      return {
+        success: false,
+        readOnly: true,
+        error: 'المساعد الذكي للقراءة والاستعلام فقط؛ لا يُسمح بتعديل بيانات المنظومة عبر المساعد.',
+      };
     }
 
     default:

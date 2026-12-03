@@ -339,35 +339,34 @@ async function runAllTests() {
     );
   }
 
-  // 12. طلب تعديل الحضور يعدّل السجل الصحيح بدلًا من إنشاء سجل مكرر
+  // 12. المساعد الذكي للقراءة والاستعلام فقط ولا ينفذ تعديلات مباشرة على الحضور
   {
     const ops: BatchAttendanceOperation[] = [
       { studentId: 'std-1', date: '2026-10-14', status: 'متأخر' }
     ];
-    let savedRecords: any[] = [];
+    let persistCalled = false;
     const updateRes = await executeBatchAttendanceUpdate(
       ops,
       supervisorUser,
       MOCK_STUDENTS,
       MOCK_ATTENDANCE,
-      'test-idempotency-1',
-      async (recs) => { savedRecords = recs; }
+      'test-readonly-12',
+      async () => { persistCalled = true; }
     );
 
-    const std1Records = savedRecords.filter(r => r.studentId === 'std-1' && r.date === '2026-10-14');
     assert(
-      updateRes.isAllSuccess &&
-      updateRes.successCount === 1 &&
-      std1Records.length === 1 &&
-      std1Records[0].status === 'متأخر',
-      'Scenario 12: Attendance update modifies existing record without creating duplicate',
-      `std1Records count: ${std1Records.length}`
+      !updateRes.isAllSuccess &&
+      updateRes.successCount === 0 &&
+      updateRes.failureCount === 1 &&
+      !persistCalled &&
+      updateRes.summaryMessage.includes('القراءة والاستعلام فقط'),
+      'Scenario 12: Assistant batch attendance write is strictly blocked in read-only mode',
+      `successCount: ${updateRes.successCount}, persistCalled: ${persistCalled}`
     );
   }
 
-  // 13. طلب تعديل عدة سجلات يعرض نجاح وفشل كل سجل بدقة
+  // 13. محاولة تعديل عدة سجلات تُرفض بالكامل بوضع القراءة فقط دون أي كتابة
   {
-    // Teacher in hal-zubair tries to update std-1 (in hal-zubair: should succeed) and std-6 (in hal-abubakr: should fail)
     const ops: BatchAttendanceOperation[] = [
       { studentId: 'std-1', date: '2026-10-15', status: 'حاضر' },
       { studentId: 'std-6', date: '2026-10-15', status: 'غائب' }
@@ -381,12 +380,12 @@ async function runAllTests() {
     );
 
     assert(
-      updateRes.isPartial &&
-      updateRes.successCount === 1 &&
-      updateRes.failureCount === 1 &&
-      updateRes.results.find(r => r.studentId === 'std-1')?.success === true &&
-      updateRes.results.find(r => r.studentId === 'std-6')?.success === false,
-      'Scenario 13: Batch update accurately reports individual success and failure per record',
+      !updateRes.isPartial &&
+      !updateRes.isAllSuccess &&
+      updateRes.successCount === 0 &&
+      updateRes.failureCount === 2 &&
+      updateRes.results.every(r => r.success === false),
+      'Scenario 13: Batch update refuses all mutations when assistant is read-only',
       `Success: ${updateRes.successCount}, Fail: ${updateRes.failureCount}`
     );
   }
@@ -405,7 +404,7 @@ async function runAllTests() {
     );
   }
 
-  // 15. إعادة إرسال العملية نفسها لا تسبب تكرارًا غير مقصود (Idempotency)
+  // 15. إعادة إرسال العملية بوضع القراءة فقط لا تستدعي الحفظ إطلاقاً
   {
     const ops: BatchAttendanceOperation[] = [
       { studentId: 'std-4', date: '2026-10-16', status: 'معتذر' }
@@ -413,18 +412,17 @@ async function runAllTests() {
     let persistCount = 0;
     const key = 'idem-unique-key-15';
 
-    await executeBatchAttendanceUpdate(ops, supervisorUser, MOCK_STUDENTS, MOCK_ATTENDANCE, key, async () => {
+    const firstCall = await executeBatchAttendanceUpdate(ops, supervisorUser, MOCK_STUDENTS, MOCK_ATTENDANCE, key, async () => {
       persistCount++;
     });
 
-    // Re-send with same idempotency key
     const secondCall = await executeBatchAttendanceUpdate(ops, supervisorUser, MOCK_STUDENTS, MOCK_ATTENDANCE, key, async () => {
       persistCount++;
     });
 
     assert(
-      persistCount === 1 && secondCall.summaryMessage.includes('تم التحقق'),
-      'Scenario 15: Re-executing batch operation with same idempotency key is intercepted and idempotent',
+      persistCount === 0 && !firstCall.isAllSuccess && !secondCall.isAllSuccess,
+      'Scenario 15: Re-executing batch operation in read-only mode never persists any mutations',
       `persistCount: ${persistCount}`
     );
   }

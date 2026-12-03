@@ -21,9 +21,6 @@ import {
   AlertTriangle,
   FileSpreadsheet,
   FileText,
-  BookmarkCheck,
-  Bookmark,
-  FolderPlus,
   Table as TableIcon,
   Table2,
   BarChart3,
@@ -55,8 +52,6 @@ import {
   BrainCircuit,
   Zap
 } from 'lucide-react';
-import confetti from 'canvas-confetti';
-import { jsPDF } from 'jspdf';
 import {
   Student,
   Halaqah,
@@ -65,17 +60,14 @@ import {
   QuranComplex,
   LibraryDocument,
   IssuedCertificate,
-  CustomCertificateTemplate,
   SurahRecording,
   StudentListeningLog,
   AIUsageMetrics,
   AppSettings
 } from '../../types';
-import { READY_MADE_TEMPLATES } from '../tabs/CertificatesTab';
 import { OmranDataService } from '../../lib/firebase';
 import { OmranAIService } from '../../lib/omranAIService';
-import { triggerComplexThemePulse, dispatchHighlightItem } from '../../utils/highlightHelper';
-import { hashPassword } from '../../utils/security';
+import { dispatchHighlightItem } from '../../utils/highlightHelper';
 import { exportToExcel } from '../../lib/excelExport';
 import { ApiConfig } from '../../lib/apiConfig';
 import { darkenHex, lightenHex, resolveLightTheme } from '../../lib/themeUtils';
@@ -103,6 +95,7 @@ export interface ChatMessage {
       | 'SHOW_CHART'
       | 'ATTENDANCE_MESSAGE'
       | 'NAVIGATE'
+      | 'NAVIGATE_AND_HIGHLIGHT'
       | 'SHOW_DATA_TABLE'
       | 'CONFIRM_DELETE_STUDENT'
       | 'CONFIRM_ADD_HALAQAH'
@@ -203,6 +196,49 @@ interface QuranAIAssistantProps {
   onSaveComplex?: (complex: QuranComplex) => Promise<void>;
   chatMessages?: ChatMessage[];
   onUpdateChatMessages?: (messages: ChatMessage[]) => void;
+  databasesStats?: Array<{
+    id?: string;
+    name?: string;
+    type?: 'primary' | 'complex' | 'halaqah';
+    dbKey?: string;
+    dbName?: string;
+    dbType?: 'primary' | 'complex' | 'halaqah';
+    projectId: string;
+    status?: 'online' | 'error' | 'healthy' | 'warning';
+    isHealthy?: boolean;
+    error?: string;
+    errorMessage?: string;
+    estimatedBytes?: number;
+    estimatedMB?: number;
+    estimatedSizeBytes?: number;
+    estimatedSizeMB?: number;
+    storageLimitMB?: number;
+    remainingMB?: number;
+    remainingStorageMB?: number;
+    quotaLimitMB?: number;
+    dailyReadLimit?: number;
+    dailyWriteLimit?: number;
+    dailyDeleteLimit?: number;
+    dailyReadQuota?: number;
+    dailyWriteQuota?: number;
+    dailyDeleteQuota?: number;
+    collectionCounts?: Record<string, number>;
+    collections?: Record<string, number>;
+  }>;
+  devAggregatedData?: {
+    complexes: QuranComplex[];
+    halaqahs: Halaqah[];
+    students: Student[];
+    teachers: any[];
+    dbSummaries: Array<{
+      dbName: string;
+      dbType: 'primary' | 'complex' | 'halaqah';
+      projectId: string;
+      studentsCount: number;
+      teachersCount: number;
+      halaqahsCount: number;
+    }>;
+  };
 }
 
 // Arabic normalization helper
@@ -236,26 +272,15 @@ export const QuranAIAssistant: React.FC<QuranAIAssistantProps> = ({
   libraryDocs = [],
   leaderboardSettings,
   settings,
-  onAddStudent,
-  onDeleteStudent,
-  onTransferStudent,
-  onSaveAttendance,
-  onSaveHalaqah,
-  onDeleteHalaqah,
-  onDeleteTeacher,
-  onSaveViolation,
   onNavigateTab,
-  onSaveLibraryDoc,
   onOpenThemeCustomizer,
   certificates = [],
-  onSaveCertificate,
-  onSaveCertificates,
   recordings = [],
   listeningLogs = [],
-  onSaveEvaluation,
-  onSaveComplex,
   chatMessages,
   onUpdateChatMessages,
+  databasesStats,
+  devAggregatedData,
 }) => {
   // 1. Accessibility Guard: Available for Developer, Supervisor, and Teacher
   const canAccess = isDeveloper || isSupervisor || currentUser?.role === 'admin' || Boolean(currentTeacherName);
@@ -264,6 +289,54 @@ export const QuranAIAssistant: React.FC<QuranAIAssistantProps> = ({
   // Active user identity & first name
   const effectiveName = currentTeacherName || currentUser?.username || 'المستخدم الكريم';
   const roleType = isDeveloper ? 'developer' : isSupervisor ? 'supervisor' : 'teacher';
+
+  const roundMax2 = (num: number): number => {
+    if (!Number.isFinite(num)) return 0;
+    return Math.round(num * 100) / 100;
+  };
+
+  const isTabAllowedForRole = (tabId: string): boolean => {
+    if (!tabId) return false;
+    if (isDeveloper) return true;
+    const supervisorRestricted = new Set(['accounts', 'databases']);
+    if (isSupervisor) {
+      return !supervisorRestricted.has(tabId);
+    }
+    const teacherAllowed = new Set([
+      'home',
+      'students',
+      'attendance',
+      'teacher_attendance',
+      'evaluation',
+      'exams',
+      'certificates',
+      'leaderboard',
+      'store',
+      'online_halaqahs',
+      'behavior',
+      'parents',
+      'reports',
+      'library',
+    ]);
+    return teacherAllowed.has(tabId);
+  };
+
+  const handleSafeNavigateTab = (tabId: string, meta?: any) => {
+    if (!isTabAllowedForRole(tabId)) {
+      showToast('هذا القسم متاح وفق صلاحيات أعلى فقط');
+      return;
+    }
+    setIsOpen(false);
+    if (onNavigateTab) {
+      onNavigateTab(tabId, meta);
+    }
+    const highlightTarget = meta?.highlightId || meta?.itemId || meta?.studentId;
+    if (highlightTarget) {
+      setTimeout(() => {
+        dispatchHighlightItem(highlightTarget, meta?.highlightType || meta?.itemType);
+      }, 180);
+    }
+  };
 
   const userFirstName = useMemo(() => {
     let clean = effectiveName.replace(/^(الشيخ|الأستاذ|الأخ|المعلم|المشرف|الدكتور|المربي|القارئ)\s+/gi, '').trim();
@@ -281,25 +354,6 @@ export const QuranAIAssistant: React.FC<QuranAIAssistantProps> = ({
   const [tableSearchQueries, setTableSearchQueries] = useState<Record<string, string>>({});
   const [tableSortConfigs, setTableSortConfigs] = useState<Record<string, { key: string; order: 'asc' | 'desc' }>>({});
 
-  // Certificate Generator States
-  const [certSelectedStudents, setCertSelectedStudents] = useState<Record<string, Student[]>>({});
-  const [certTemplateSelection, setCertTemplateSelection] = useState<Record<string, string>>({});
-  const [certOccasionSelection, setCertOccasionSelection] = useState<Record<string, string>>({});
-  const [certOccasionCustomText, setCertOccasionCustomText] = useState<Record<string, string>>({});
-  const [addingStudentsForCertMsgId, setAddingStudentsForCertMsgId] = useState<string | null>(null);
-  const [studentPickerSearch, setStudentPickerSearch] = useState<string>('');
-  const [isExportingCertificates, setIsExportingCertificates] = useState<boolean>(false);
-
-  // Recitation Evaluation Quick Edit Modal States
-  const [editingEvalStudent, setEditingEvalStudent] = useState<Student | null>(null);
-  const [evalEditFormData, setEvalEditFormData] = useState({
-    newMemorization: '',
-    review: '',
-    teacherNotes: '',
-    tomorrowNew: '',
-    tomorrowReview: '',
-    tomorrowNote: '',
-  });
   const [isPlayingAudioUrl, setIsPlayingAudioUrl] = useState<string | null>(null);
 
   // Pedagogical Coaching Mode & Student Mentorship States ("سهرة تربوية وحوار مفتوح مع جيمناي")
@@ -467,22 +521,8 @@ export const QuranAIAssistant: React.FC<QuranAIAssistantProps> = ({
   const [isDraggingChat, setIsDraggingChat] = useState(false);
   const [chatDragOffset, setChatDragOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
 
-  // Saved reports library set
-  const [savedLibraryReports, setSavedLibraryReports] = useState<Set<string>>(() => {
-    try {
-      const stored = localStorage.getItem('omran_saved_reports_library');
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        return new Set(parsed.map((r: any) => r.id));
-      }
-    } catch {}
-    return new Set();
-  });
-
   // Table vs Chart view toggle for interactive data table cards
   const [tableViewModes, setTableViewModes] = useState<Record<string, 'table' | 'chart'>>({});
-  // Transfer target halaqah overrides for interactive transfer cards
-  const [transferTargetOverrides, setTransferTargetOverrides] = useState<Record<string, string>>({});
 
   // Clamp bubble & chat positions inside viewport on mount & resize (100% accurate measured bounds)
   useEffect(() => {
@@ -935,24 +975,71 @@ export const QuranAIAssistant: React.FC<QuranAIAssistantProps> = ({
   const todayStr = useMemo(() => new Date().toISOString().split('T')[0], []);
 
   const scopedStudents = useMemo(() => {
-    // For developer: AI is NOT restricted to a single complex! Open to all complexes!
     if (isDeveloper) {
+      const devPool = devAggregatedData?.students && devAggregatedData.students.length > 0
+        ? devAggregatedData.students
+        : students;
+      if (developerScopeComplexId && developerScopeComplexId !== 'all') {
+        return devPool.filter(s => s.complexId === developerScopeComplexId);
+      }
+      return devPool;
+    }
+    if (isSupervisor) {
+      if (activeHalaqahId && activeHalaqahId !== 'all') {
+        return students.filter(s => s.halaqahId === activeHalaqahId);
+      }
+      if (activeComplex?.id) {
+        return students.filter(s => !s.complexId || s.complexId === activeComplex.id);
+      }
       return students;
     }
+    // Teacher: strictly assigned halaqahs only
     if (activeHalaqahId && activeHalaqahId !== 'all') {
       return students.filter(s => s.halaqahId === activeHalaqahId);
     }
-    if (activeComplex?.id) {
-      return students.filter(s => !s.complexId || s.complexId === activeComplex.id);
+    const allowedHalaqahIds = new Set(halaqahs.map(h => h.id));
+    if (allowedHalaqahIds.size > 0) {
+      return students.filter(s => allowedHalaqahIds.has(s.halaqahId));
     }
-    return students;
-  }, [isDeveloper, students, activeHalaqahId, activeComplex]);
+    return [];
+  }, [isDeveloper, isSupervisor, devAggregatedData, developerScopeComplexId, students, halaqahs, activeHalaqahId, activeComplex]);
 
-  // Comprehensive halaqahs across all complexes to guarantee AI assistant understands any halaqah queried
   const effectiveHalaqahs = useMemo(() => {
-    if (allHalaqahs && allHalaqahs.length > 0) return allHalaqahs;
+    if (isDeveloper) {
+      const devHalaqahs = devAggregatedData?.halaqahs && devAggregatedData.halaqahs.length > 0
+        ? devAggregatedData.halaqahs
+        : (allHalaqahs && allHalaqahs.length > 0 ? allHalaqahs : halaqahs);
+      if (developerScopeComplexId && developerScopeComplexId !== 'all') {
+        return devHalaqahs.filter(h => h.complexId === developerScopeComplexId);
+      }
+      return devHalaqahs;
+    }
+    if (isSupervisor && activeComplex?.id) {
+      return halaqahs.filter(h => !h.complexId || h.complexId === activeComplex.id);
+    }
     return halaqahs;
-  }, [allHalaqahs, halaqahs]);
+  }, [isDeveloper, isSupervisor, devAggregatedData, developerScopeComplexId, allHalaqahs, halaqahs, activeComplex]);
+
+  const effectiveComplexes = useMemo(() => {
+    if (isDeveloper) {
+      return devAggregatedData?.complexes && devAggregatedData.complexes.length > 0
+        ? devAggregatedData.complexes
+        : complexes;
+    }
+    return activeComplex ? [activeComplex] : [];
+  }, [isDeveloper, devAggregatedData, complexes, activeComplex]);
+
+  const effectiveTeachers = useMemo(() => {
+    if (isDeveloper) {
+      return devAggregatedData?.teachers && devAggregatedData.teachers.length > 0
+        ? devAggregatedData.teachers
+        : teachers;
+    }
+    if (isSupervisor) {
+      return teachers;
+    }
+    return [];
+  }, [isDeveloper, isSupervisor, devAggregatedData, teachers]);
 
   const platformMetrics = useMemo(() => {
     const todayAttendance = Array.isArray(attendance) ? attendance.filter(a => a && a.date === todayStr) : [];
@@ -1021,7 +1108,7 @@ export const QuranAIAssistant: React.FC<QuranAIAssistantProps> = ({
         targetSum += 0.5;
       }
     });
-    const avgTarget = safeScopedStudents.length > 0 ? (targetSum / safeScopedStudents.length).toFixed(1) : '0.5';
+    const avgTarget = safeScopedStudents.length > 0 ? roundMax2(targetSum / safeScopedStudents.length) : 0.5;
 
     return {
       totalStudents: safeScopedStudents.length,
@@ -1032,9 +1119,9 @@ export const QuranAIAssistant: React.FC<QuranAIAssistantProps> = ({
       presentStudents,
       absentStudents,
       excusedStudents,
-      totalNewPagesToday: totalNewPages,
-      totalReviewPagesToday: totalReviewPages,
-      totalRecitedPagesToday: totalRecitedPages,
+      totalNewPagesToday: roundMax2(totalNewPages),
+      totalReviewPagesToday: roundMax2(totalReviewPages),
+      totalRecitedPagesToday: roundMax2(totalRecitedPages),
       avgDailyNewTarget: `${avgTarget} وجه`,
       registeredThisMonthCount: registeredThisMonth.length,
       registeredThisMonthStudents: registeredThisMonth.map(s => s.name),
@@ -1204,7 +1291,7 @@ export const QuranAIAssistant: React.FC<QuranAIAssistantProps> = ({
             });
           }
         }
-        for (const st of (students && students.length > 0 ? students : scopedStudents)) {
+        for (const st of scopedStudents) {
           if (st?.name && m.text.includes(st.name) && !seenRecentStudentIds.has(st.id)) {
             seenRecentStudentIds.add(st.id);
             recentReferencedStudents.push({ id: st.id, name: st.name });
@@ -1249,7 +1336,7 @@ export const QuranAIAssistant: React.FC<QuranAIAssistantProps> = ({
           parentPhone: selectedCoachingStudent.parentPhone || selectedCoachingStudent.phone,
         } : undefined,
         dataContext: {
-          violations: violations.map(v => ({
+          violations: violations.filter(v => scopedStudents.some(s => s.id === v.studentId)).map(v => ({
             id: v.id,
             studentId: v.studentId,
             studentName: v.studentName,
@@ -1262,7 +1349,7 @@ export const QuranAIAssistant: React.FC<QuranAIAssistantProps> = ({
             date: v.date,
             notes: v.notes,
           })),
-          students: (students && students.length > 0 ? students : scopedStudents).map(s => {
+          students: scopedStudents.map(s => {
             const ptsData = computeExactStudentPoints(s);
             return {
               id: s.id,
@@ -1276,13 +1363,13 @@ export const QuranAIAssistant: React.FC<QuranAIAssistantProps> = ({
               currentSurah: s.currentSurah,
               currentSurahName: s.currentSurahName,
               currentAyah: s.currentAyah,
-              totalPoints: ptsData.totalPoints,
-              points: ptsData.totalPoints,
-              examPoints: ptsData.examPoints,
-              evalPoints: ptsData.evalPoints,
-              listeningPoints: ptsData.listeningPoints,
-              attendancePoints: ptsData.attendancePoints,
-              bonusPoints: ptsData.bonusPoints,
+              totalPoints: roundMax2(ptsData.totalPoints),
+              points: roundMax2(ptsData.totalPoints),
+              examPoints: roundMax2(ptsData.examPoints),
+              evalPoints: roundMax2(ptsData.evalPoints),
+              listeningPoints: roundMax2(ptsData.listeningPoints),
+              attendancePoints: roundMax2(ptsData.attendancePoints),
+              bonusPoints: roundMax2(ptsData.bonusPoints),
               phone: s.phone,
               parentPhone: s.parentPhone,
               memorizationPlan: s.memorizationPlan ? {
@@ -1324,13 +1411,13 @@ export const QuranAIAssistant: React.FC<QuranAIAssistantProps> = ({
               currentSurah: s.currentSurah,
               currentSurahName: s.currentSurahName,
               currentAyah: s.currentAyah,
-              totalPoints: ptsData.totalPoints,
-              points: ptsData.totalPoints,
-              examPoints: ptsData.examPoints,
-              evalPoints: ptsData.evalPoints,
-              listeningPoints: ptsData.listeningPoints,
-              attendancePoints: ptsData.attendancePoints,
-              bonusPoints: ptsData.bonusPoints,
+              totalPoints: roundMax2(ptsData.totalPoints),
+              points: roundMax2(ptsData.totalPoints),
+              examPoints: roundMax2(ptsData.examPoints),
+              evalPoints: roundMax2(ptsData.evalPoints),
+              listeningPoints: roundMax2(ptsData.listeningPoints),
+              attendancePoints: roundMax2(ptsData.attendancePoints),
+              bonusPoints: roundMax2(ptsData.bonusPoints),
               memorizationPlan: s.memorizationPlan ? {
                 targetCompletionDate: s.memorizationPlan.targetCompletionDate,
                 estimatedDaysRemaining: s.memorizationPlan.estimatedDaysRemaining,
@@ -1357,7 +1444,7 @@ export const QuranAIAssistant: React.FC<QuranAIAssistantProps> = ({
             complexName: h.complexName,
             teacherName: h.primaryTeacherName || h.teacherName,
           })),
-          teachers: (teachers || []).map((t: any) => ({
+          teachers: effectiveTeachers.map((t: any) => ({
             id: t.id,
             name: t.name,
             phone: t.phone,
@@ -1372,14 +1459,14 @@ export const QuranAIAssistant: React.FC<QuranAIAssistantProps> = ({
             createdByName: d.createdByName,
             description: d.description,
           })),
-          submissions: (submissions || []).map((sub: any) => ({
+          submissions: (submissions || []).filter((sub: any) => scopedStudents.some(s => s.id === sub.studentId)).map((sub: any) => ({
             id: sub.id,
             studentId: sub.studentId,
             examTitle: sub.examTitle,
             percentage: sub.percentage,
             pointsGrantedForLeaderboard: sub.pointsGrantedForLeaderboard,
           })),
-          evaluations: (evaluations || []).map(e => ({
+          evaluations: (evaluations || []).filter(e => scopedStudents.some(s => s.id === e.studentId)).map(e => ({
             id: e.id,
             studentId: e.studentId,
             studentName: e.studentName,
@@ -1389,7 +1476,7 @@ export const QuranAIAssistant: React.FC<QuranAIAssistantProps> = ({
             generalNotes: e.generalNotes,
             recitationDetails: e.recitationDetails,
           })),
-          recordings: (recordings || []).map(r => ({
+          recordings: (recordings || []).filter(r => scopedStudents.some(s => s.id === r.studentId)).map(r => ({
             id: r.id,
             studentId: r.studentId,
             studentName: r.studentName,
@@ -1397,7 +1484,6 @@ export const QuranAIAssistant: React.FC<QuranAIAssistantProps> = ({
             surahNumber: r.surahNumber,
             fromAyah: r.fromAyah,
             toAyah: r.toAyah,
-            // Exclude huge base64 audio blobs from network request to prevent Netlify 6MB payload error
             audioDataUrl: (r.url && !r.url.startsWith('data:')) ? r.url : undefined,
             url: (r.url && !r.url.startsWith('data:')) ? r.url : undefined,
             hasAudio: Boolean(r.audioDataUrl || r.url),
@@ -1405,7 +1491,7 @@ export const QuranAIAssistant: React.FC<QuranAIAssistantProps> = ({
             notes: r.notes,
             teacherEvaluation: r.teacherEvaluation,
           })),
-          listeningLogs: (listeningLogs || []).map(l => ({
+          listeningLogs: (listeningLogs || []).filter(l => scopedStudents.some(s => s.id === l.studentId)).map(l => ({
             id: l.id,
             studentId: l.studentId,
             studentName: l.studentName,
@@ -1417,7 +1503,7 @@ export const QuranAIAssistant: React.FC<QuranAIAssistantProps> = ({
             audioUrl: (l.audioUrl && !l.audioUrl.startsWith('data:')) ? l.audioUrl : undefined,
             notes: l.notes,
           })),
-          certificates: (certificates || []).map(c => ({
+          certificates: (certificates || []).filter(c => scopedStudents.some(s => s.id === c.studentId)).map(c => ({
             id: c.id,
             studentId: c.studentId,
             studentName: c.studentName,
@@ -1437,7 +1523,7 @@ export const QuranAIAssistant: React.FC<QuranAIAssistantProps> = ({
             bgStyle: t.bgStyle,
             isPlatformAiTemplate: t.isPlatformAiTemplate,
           })),
-          attendance: (attendance || []).map(a => ({
+          attendance: (attendance || []).filter(a => scopedStudents.some(s => s.id === a.studentId)).map(a => ({
             id: a.id,
             studentId: a.studentId,
             date: a.date,
@@ -1445,13 +1531,15 @@ export const QuranAIAssistant: React.FC<QuranAIAssistantProps> = ({
             time: a.time,
             notes: a.notes,
           })),
-          complexes: (complexes || []).map(c => ({
+          complexes: effectiveComplexes.map(c => ({
             id: c.id,
             name: c.name,
             description: c.description || '',
             themeColor: c.themeColor || '',
             planScheduleConfig: c.planScheduleConfig,
           })),
+          databasesStats: isDeveloper ? databasesStats : undefined,
+          dbSummaries: isDeveloper ? devAggregatedData?.dbSummaries : undefined,
           metrics: platformMetrics,
           planScheduleConfig: livePlanScheduleConfig || activeComplex?.planScheduleConfig || {
             selectedDays: ['sun', 'mon', 'tue', 'wed', 'thu'],
@@ -1475,26 +1563,34 @@ export const QuranAIAssistant: React.FC<QuranAIAssistantProps> = ({
         },
       };
 
-      let clientApiKey = '';
+      const resolvedAI = await OmranAIService.resolveKeyAndModel({
+        role: roleType === 'developer' ? 'developer' : roleType === 'supervisor' ? 'supervisors' : 'teachers',
+        userId: currentUser?.teacherId || currentUser?.username,
+        halaqahId: activeHalaqahId && activeHalaqahId !== 'all' ? activeHalaqahId : undefined,
+        complexId: activeComplex?.id,
+      });
 
-      let clientModel = 'gemini-3.8-flash';
-      try {
-        const aiCfg = await OmranAIService.loadConfig();
-        if (aiCfg) {
-          if (!clientApiKey && aiCfg.masterApiKey) {
-            clientApiKey = aiCfg.masterApiKey.trim();
-          }
-          if (aiCfg.masterModel) {
-            clientModel = aiCfg.masterModel;
-          }
-        }
-      } catch {}
+      if (!resolvedAI.isAllowed || !resolvedAI.apiKey) {
+        const blockedMsg: ChatMessage = {
+          id: `ai_blocked_${Date.now()}`,
+          sender: 'assistant',
+          text:
+            resolvedAI.failureReason ||
+            'تم عزل مفتاح الذكاء الاصطناعي لهذه الجهة (مستخدم / حلقة / مجمع / فئة)، ولا يتوفر مفتاح مخصص نشط حالياً — وللحفاظ على عزل المفاتيح لا يتم الرجوع للمفتاح الرئيسي.',
+          timestamp: new Date().toLocaleTimeString('ar-SA', { hour: '2-digit', minute: '2-digit' }),
+        };
+        const withBlocked = [...updatedWithUser, blockedMsg];
+        setMessages(withBlocked);
+        saveSessionMessages(withBlocked, activeSessionId);
+        return;
+      }
 
       const headers: Record<string, string> = {
         'Content-Type': 'application/json',
+        'x-gemini-api-key': resolvedAI.apiKey,
       };
-      if (clientApiKey) {
-        headers['x-gemini-api-key'] = clientApiKey;
+      if (resolvedAI.strictKeyOnly) {
+        headers['x-gemini-strict-key'] = 'true';
       }
 
       const res = await fetch(ApiConfig.getEndpoint('/api/gemini/assistant'), {
@@ -1502,8 +1598,9 @@ export const QuranAIAssistant: React.FC<QuranAIAssistantProps> = ({
         headers,
         body: JSON.stringify({
           ...payload,
-          apiKey: clientApiKey || undefined,
-          model: clientModel,
+          apiKey: resolvedAI.apiKey,
+          model: resolvedAI.model,
+          strictKeyOnly: resolvedAI.strictKeyOnly,
         }),
       });
 
@@ -1517,8 +1614,10 @@ export const QuranAIAssistant: React.FC<QuranAIAssistantProps> = ({
       }
 
       const data = await res.json();
-      const updatedUsage = OmranAIService.recordUsage();
-      setUsageMetrics(updatedUsage);
+      if (!data.isKeyBlocked) {
+        const updatedUsage = OmranAIService.recordUsage();
+        setUsageMetrics(updatedUsage);
+      }
 
       const assistantMsg: ChatMessage = {
         id: `ai_${Date.now()}`,
@@ -1534,7 +1633,7 @@ export const QuranAIAssistant: React.FC<QuranAIAssistantProps> = ({
       saveSessionMessages(finalMessages, activeSessionId);
     } catch {
       const normText = (textToSend || '').trim();
-      const currentStudentCohort = (students && students.length > 0 ? students : scopedStudents);
+      const currentStudentCohort = scopedStudents;
       let fallbackText = messages.length > 1
         ? `معذرة يا أخي ${userFirstName}، حدث تعذر لحظي في معالجة الرد عبر الخادم. تفضل بتأكيد ما ترغب به وسأواصل معك فوراً.`
         : `أهلاً بك يا أخي ${userFirstName} في منصة عُمْرَان. أنا في خدمتك، كيف يمكنني مساعدتك؟`;
@@ -1549,27 +1648,10 @@ export const QuranAIAssistant: React.FC<QuranAIAssistantProps> = ({
         });
         const latest = sorted[0];
         if (latest) {
-          fallbackText = `أهلاً بك يا أخي ${userFirstName} 🌿\n\nبناءً على السجلات الرسمية في المنظومة، فإن **آخر طالب انضم إلينا** هو:\n\n• 👤 **اسم الطالب:** **${latest.name}**\n• 🕌 **الحلقة:** ${latest.halaqahName || 'الحلقة القرآنية'}\n• 📖 **المستوى:** ${latest.level || 'متوسط'} (موضع الحفظ الحالي: سورة ${latest.currentSurahName || 'الفاتحة'})\n• 📅 **تاريخ الانضمام:** ${latest.createdAt ? new Date(latest.createdAt).toLocaleDateString('ar-SA') : 'مؤخراً'}\n• ⭐ **رصيد النقاط:** ${latest.totalPoints || latest.points || 0} نقطة`;
-          fallbackAction = {
-            type: 'SHOW_DATA_TABLE',
-            title: 'أحدث الطلاب المنضمين للمنظومة',
-            tableType: 'custom_students_progress',
-            data: {
-              students: sorted.slice(0, 5).map(s => ({
-                id: s.id,
-                name: s.name,
-                halaqahName: s.halaqahName || 'الحلقة القرآنية',
-                level: s.level || 'متوسط',
-                currentPosition: `سورة ${s.currentSurahName || 'الفاتحة'} (آية ${s.currentAyah || 1})`,
-                dailyTarget: s.dailyNewTarget || 'نصف وجه',
-                totalPoints: s.totalPoints || s.points || 0,
-                createdAt: s.createdAt,
-              })),
-            },
-          };
+          fallbackText = `أهلاً بك يا أخي ${userFirstName} 🌿\n\nآخر طالب مسجل ضمن نطاق صلاحياتك هو **${latest.name}** في حلقة ${latest.halaqahName || 'الحلقة القرآنية'} (سورة ${latest.currentSurahName || 'الفاتحة'}، نقاطه: ${roundMax2(Number(latest.totalPoints || latest.points || 0))} نقطة).`;
         }
       } else if (/(?:كم\s*طالب|عدد\s*الطلاب|مجموع\s*الطلاب)/i.test(normText)) {
-        fallbackText = `أهلاً بك يا أخي ${userFirstName} 📊✨\n\nيبلغ إجمالي عدد الطلاب المقيدين في المنظومة **${currentStudentCohort.length} طالباً**.`;
+        fallbackText = `يبلغ إجمالي عدد الطلاب ضمن نطاقك الحالي **${currentStudentCohort.length}** طالباً.`;
       }
 
       const fallbackMsg: ChatMessage = {
@@ -1584,369 +1666,6 @@ export const QuranAIAssistant: React.FC<QuranAIAssistantProps> = ({
       saveSessionMessages(finalMessages, activeSessionId);
     } finally {
       setIsLoading(false);
-    }
-  };
-
-  // ----------------------------------------------------
-  // Interactive Survey Form: In-Chat Student Registration (With Quadripartite & Duplicate Check)
-  // ----------------------------------------------------
-  const [surveyFormData, setSurveyFormData] = useState<{
-    [msgId: string]: {
-      name: string;
-      password: string;
-      halaqahId: string;
-      level: 'مبتدئ' | 'متوسط' | 'متقدم' | 'خاتم';
-      dailyTarget: string;
-      validationError?: string;
-      isSubmitting: boolean;
-      isSuccess: boolean;
-    };
-  }>({});
-
-  const initSurveyForm = (msgId: string, initialData?: any) => {
-    if (!surveyFormData[msgId]) {
-      // Find halaqah accurately by ID, name, or active halaqah
-      let defaultHalaqahId = halaqahs[0]?.id || '';
-      if (initialData?.suggestedHalaqahId) {
-        const found = halaqahs.find(h => h.id === initialData.suggestedHalaqahId);
-        if (found) defaultHalaqahId = found.id;
-      }
-      if (!defaultHalaqahId || defaultHalaqahId === halaqahs[0]?.id) {
-        if (initialData?.suggestedHalaqahName) {
-          const normSuggested = normalizeArabic(initialData.suggestedHalaqahName);
-          const cleanSug = normSuggested.replace(/^(?:حلقه|الحلقه|احلققه|احلققة|احلقه|احلقة|مجموعه|المجموعه)\s+/, '').trim();
-          const found = halaqahs.find(h => {
-            const normH = normalizeArabic(h.name);
-            const cleanH = normH.replace(/^(?:حلقه|الحلقه|احلققه|احلققة|احلقه|احلقة|مجموعه|المجموعه)\s+/, '').trim();
-            return normH.includes(normSuggested) || normSuggested.includes(normH) ||
-                   (cleanH.length >= 3 && cleanSug.includes(cleanH)) ||
-                   (cleanSug.length >= 3 && cleanH.includes(cleanSug));
-          });
-          if (found) defaultHalaqahId = found.id;
-        }
-      }
-      if (!defaultHalaqahId && activeHalaqahId && activeHalaqahId !== 'all') {
-        const found = halaqahs.find(h => h.id === activeHalaqahId);
-        if (found) defaultHalaqahId = found.id;
-      }
-
-      // Clean candidate initial student name without leftover prepositions or halaqah clauses
-      let cleanInitName = (initialData?.studentName || '').trim().replace(/\s+/g, ' ');
-      cleanInitName = cleanInitName
-        .replace(/^(?:طالب|طالبا|طالباً|الطالب|الطلالب|الطلاب|طالبنا|الطلبة|جديد|جديداً|المدعو|واسمه|اسمه|هو)\s+/gi, '')
-        .replace(/\s+(?:في|الي|إلى|مع|ب)\s+(?:حلقة|احلققة|احلققه|احلقة|احلقه|مجموعة|مجموعه).*$/gi, '')
-        .trim();
-
-      setSurveyFormData(prev => ({
-        ...prev,
-        [msgId]: {
-          name: cleanInitName,
-          password: initialData?.defaultPassword || String(Math.floor(100000 + Math.random() * 900000)),
-          halaqahId: defaultHalaqahId,
-          level: 'متوسط',
-          dailyTarget: 'نصف وجه',
-          isSubmitting: false,
-          isSuccess: false,
-        },
-      }));
-    }
-  };
-
-  const handleSurveySubmit = async (msgId: string) => {
-    const form = surveyFormData[msgId];
-    if (!form || form.isSubmitting) return;
-
-    const cleanTrimmedName = form.name.trim().replace(/\s+/g, ' ');
-
-    // 1. Quadripartite Validation (الاسم رباعي)
-    const nameParts = cleanTrimmedName.split(/\s+/).filter(Boolean);
-    if (nameParts.length < 4) {
-      setSurveyFormData(prev => ({
-        ...prev,
-        [msgId]: {
-          ...prev[msgId],
-          validationError: '⚠️ يجب أن يكون اسم الطالب رباعياً (مثال: محمد أحمد علي القرشي) لضمان عدم تشابه الأسماء وتفادي الخلط.',
-        },
-      }));
-      return;
-    }
-
-    // 2. Duplicate Validation Across Entire Platform
-    const normCleanName = normalizeArabic(cleanTrimmedName);
-    const existingMatch = students.find(s => normalizeArabic(s.name) === normCleanName);
-    if (existingMatch) {
-      setSurveyFormData(prev => ({
-        ...prev,
-        [msgId]: {
-          ...prev[msgId],
-          validationError: `🚫 عذراً، هذا الاسم (${cleanTrimmedName}) مسجل مسبقاً في المنظومة (في حلقة: ${existingMatch.halaqahName || 'أخرى'}). يرجى تمييز الاسم الرباعي بدقة لمنع التكرار.`,
-        },
-      }));
-      return;
-    }
-
-    const existingTeacher = teachers.find(t => normalizeArabic(t.name) === normCleanName);
-    if (existingTeacher) {
-      setSurveyFormData(prev => ({
-        ...prev,
-        [msgId]: {
-          ...prev[msgId],
-          validationError: `🚫 عذراً، هذا الاسم (${cleanTrimmedName}) مسجل مسبقاً كمعلم أو مشرف في المنظومة. يرجى تمييز الاسم لمنع التكرار.`,
-        },
-      }));
-      return;
-    }
-
-    // Clear error
-    setSurveyFormData(prev => ({
-      ...prev,
-      [msgId]: { ...prev[msgId], validationError: undefined, isSubmitting: true },
-    }));
-
-    try {
-      const selectedHalaqah = halaqahs.find(h => h.id === form.halaqahId);
-      const rawPassword = form.password.trim() || String(Math.floor(100000 + Math.random() * 900000));
-      const secureHashedPassword = await hashPassword(rawPassword);
-
-      const success = await onAddStudent({
-        name: cleanTrimmedName,
-        username: `student_${Date.now().toString().slice(-4)}`,
-        password: secureHashedPassword,
-        halaqahId: form.halaqahId,
-        halaqahName: selectedHalaqah?.name || 'الحلقة القرآنية',
-        complexId: activeComplex?.id,
-        level: form.level,
-        dailyNewTarget: form.dailyTarget,
-        role: 'student',
-        currentSurahNumber: 1,
-        currentSurahName: 'الفاتحة',
-        currentAyahNumber: 1,
-        totalPoints: 50,
-      });
-
-      if (success) {
-        confetti({
-          particleCount: 70,
-          spread: 60,
-          origin: { y: 0.7 },
-        });
-
-        setSurveyFormData(prev => ({
-          ...prev,
-          [msgId]: { ...prev[msgId], isSubmitting: false, isSuccess: true, validationError: undefined },
-        }));
-
-        const confirmationMsg: ChatMessage = {
-          id: `ai_confirm_${Date.now()}`,
-          sender: 'assistant',
-          text: `🎉 ما شاء الله تبارك الله! تم بنجاح تسجيل الطالب **${cleanTrimmedName}** في **${selectedHalaqah?.name || 'الحلقة'}** برمز الدخول الآمن (${rawPassword}). تم تشفير وتأمين الحساب في قاعدة البيانات سحابياً. بارك الله في جهودكم يا ${userFirstName}!`,
-          timestamp: new Date().toLocaleTimeString('ar-SA', { hour: '2-digit', minute: '2-digit' }),
-        };
-
-        setMessages(prev => {
-          const next = [...prev, confirmationMsg];
-          saveSessionMessages(next, activeSessionId);
-          return next;
-        });
-
-        showToast('تم تسجيل الطالب بنجاح في المنظومة 🎉');
-      } else {
-        setSurveyFormData(prev => ({
-          ...prev,
-          [msgId]: { ...prev[msgId], isSubmitting: false, validationError: 'تعذر حفظ الطالب في قاعدة البيانات، يرجى إعادة المحاولة.' },
-        }));
-      }
-    } catch (e: any) {
-      setSurveyFormData(prev => ({
-        ...prev,
-        [msgId]: { ...prev[msgId], isSubmitting: false, validationError: e?.message || 'حدث خطأ أثناء التسجيل.' },
-      }));
-    }
-  };
-
-  // ----------------------------------------------------
-  // Interactive Action Handlers: Delete Student & Halaqah Management
-  // ----------------------------------------------------
-  const [actionInProgress, setActionInProgress] = useState<string | null>(null);
-
-  const handleExecuteDeleteStudent = async (studentId: string, studentName: string) => {
-    if (!onDeleteStudent) return;
-    setActionInProgress(studentId);
-    try {
-      const ok = await onDeleteStudent(studentId);
-      if (ok) {
-        showToast(`تم حذف الطالب ${studentName} بنجاح ✓`);
-        const confirmMsg: ChatMessage = {
-          id: `ai_del_${Date.now()}`,
-          sender: 'assistant',
-          text: `تم بنجاح حذف الطالب **${studentName}** من المنظومة بناءً على تأكيدكم.`,
-          timestamp: new Date().toLocaleTimeString('ar-SA', { hour: '2-digit', minute: '2-digit' }),
-        };
-        setMessages(prev => {
-          const next = [...prev, confirmMsg];
-          saveSessionMessages(next, activeSessionId);
-          return next;
-        });
-      }
-    } catch (err: any) {
-      showToast('تعذر حذف الطالب: ' + (err?.message || ''));
-    } finally {
-      setActionInProgress(null);
-    }
-  };
-
-  const handleExecuteAddHalaqah = async (name: string, teacherId?: string) => {
-    if (!onSaveHalaqah) return;
-    if (!name.trim()) {
-      showToast('يرجى تحديد اسم الحلقة');
-      return;
-    }
-    setActionInProgress('add_halaqah');
-    try {
-      const assignedTeacher = teachers.find(t => t.id === teacherId);
-      const newHalaqah: Halaqah = {
-        id: `h_${Date.now()}`,
-        name: name.trim(),
-        complexId: activeComplex?.id || 'default',
-        primaryTeacherId: assignedTeacher?.id,
-        primaryTeacherName: assignedTeacher?.name || currentTeacherName,
-        teacherIds: assignedTeacher?.id ? [assignedTeacher.id] : [],
-        teacherNames: assignedTeacher?.name ? [assignedTeacher.name] : currentTeacherName ? [currentTeacherName] : [],
-        createdAt: new Date().toISOString(),
-      };
-      await onSaveHalaqah(newHalaqah);
-      confetti({ particleCount: 50, spread: 50 });
-      showToast(`تم إنشاء ${name.trim()} بنجاح ✓`);
-      const confirmMsg: ChatMessage = {
-        id: `ai_add_h_${Date.now()}`,
-        sender: 'assistant',
-        text: `ما شاء الله! تم اعتماد وإنشاء **${name.trim()}** بنجاح، والمعلم المشرف عليها: ${assignedTeacher?.name || currentTeacherName || 'غير محدد'}.`,
-        timestamp: new Date().toLocaleTimeString('ar-SA', { hour: '2-digit', minute: '2-digit' }),
-      };
-      setMessages(prev => {
-        const next = [...prev, confirmMsg];
-        saveSessionMessages(next, activeSessionId);
-        return next;
-      });
-    } catch (err: any) {
-      showToast('تعذر إنشاء الحلقة');
-    } finally {
-      setActionInProgress(null);
-    }
-  };
-
-  const handleExecuteDeleteHalaqah = async (halaqahId: string, halaqahName: string) => {
-    if (!onDeleteHalaqah) return;
-    setActionInProgress(halaqahId);
-    try {
-      await onDeleteHalaqah(halaqahId);
-      showToast(`تم حذف ${halaqahName} بنجاح ✓`);
-      const confirmMsg: ChatMessage = {
-        id: `ai_del_h_${Date.now()}`,
-        sender: 'assistant',
-        text: `تم بنجاح حذف **${halaqahName}** من المنظومة بناءً على تأكيدكم.`,
-        timestamp: new Date().toLocaleTimeString('ar-SA', { hour: '2-digit', minute: '2-digit' }),
-      };
-      setMessages(prev => {
-        const next = [...prev, confirmMsg];
-        saveSessionMessages(next, activeSessionId);
-        return next;
-      });
-    } catch (err: any) {
-      showToast('تعذر حذف الحلقة');
-    } finally {
-      setActionInProgress(null);
-    }
-  };
-
-  const handleExecuteDeleteTeacher = async (teacherId: string, teacherName: string) => {
-    if (!onDeleteTeacher) return;
-    setActionInProgress(teacherId);
-    try {
-      await onDeleteTeacher(teacherId);
-      showToast(`تم حذف حساب المعلم ${teacherName} بنجاح ✓`);
-      const confirmMsg: ChatMessage = {
-        id: `ai_del_t_${Date.now()}`,
-        sender: 'assistant',
-        text: `تم بنجاح حذف حساب المعلم **${teacherName}** من المنظومة بناءً على تأكيدكم.`,
-        timestamp: new Date().toLocaleTimeString('ar-SA', { hour: '2-digit', minute: '2-digit' }),
-      };
-      setMessages(prev => {
-        const next = [...prev, confirmMsg];
-        saveSessionMessages(next, activeSessionId);
-        return next;
-      });
-    } catch (err: any) {
-      showToast(err?.message || 'تعذر حذف المعلم');
-    } finally {
-      setActionInProgress(null);
-    }
-  };
-
-  const handleExecuteTransferStudent = async (
-    studentId: string,
-    targetHalaqahId: string,
-    targetHalaqahName: string,
-    studentName: string
-  ) => {
-    if (!onTransferStudent) return;
-    setActionInProgress(studentId);
-    try {
-      await onTransferStudent(studentId, targetHalaqahId, targetHalaqahName);
-      confetti({ particleCount: 40, spread: 40 });
-      showToast(`تم نقل الطالب ${studentName} إلى ${targetHalaqahName} بنجاح ✓`);
-      const confirmMsg: ChatMessage = {
-        id: `ai_trans_${Date.now()}`,
-        sender: 'assistant',
-        text: `تم بنجاح نقل الطالب **${studentName}** إلى **${targetHalaqahName}** بناءً على تأكيدكم.`,
-        timestamp: new Date().toLocaleTimeString('ar-SA', { hour: '2-digit', minute: '2-digit' }),
-      };
-      setMessages(prev => {
-        const next = [...prev, confirmMsg];
-        saveSessionMessages(next, activeSessionId);
-        return next;
-      });
-    } catch (err: any) {
-      showToast('تعذر نقل الطالب: ' + (err?.message || ''));
-    } finally {
-      setActionInProgress(null);
-    }
-  };
-
-  const handleExecuteRecordAttendance = async (
-    studentId: string,
-    status: 'حاضر' | 'غائب' | 'معتذر' | 'متأخر',
-    studentName: string
-  ) => {
-    if (!onSaveAttendance) return;
-    setActionInProgress(studentId);
-    try {
-      const today = new Date().toISOString().split('T')[0];
-      const newRec: AttendanceRecord = {
-        id: `att_${Date.now()}_${studentId}`,
-        studentId,
-        date: today,
-        status,
-        savedAt: new Date().toISOString(),
-      };
-      await onSaveAttendance([newRec]);
-      confetti({ particleCount: 40, spread: 40 });
-      showToast(`تم تسجيل (${status}) للطالب ${studentName} بنجاح ✓`);
-      const confirmMsg: ChatMessage = {
-        id: `ai_att_${Date.now()}`,
-        sender: 'assistant',
-        text: `تم رصد وتسجيل حالة **${status}** للطالب **${studentName}** في سجل تحضير اليوم بنجاح ✓.`,
-        timestamp: new Date().toLocaleTimeString('ar-SA', { hour: '2-digit', minute: '2-digit' }),
-      };
-      setMessages(prev => {
-        const next = [...prev, confirmMsg];
-        saveSessionMessages(next, activeSessionId);
-        return next;
-      });
-    } catch (err: any) {
-      showToast('تعذر تسجيل الحضور: ' + (err?.message || ''));
-    } finally {
-      setActionInProgress(null);
     }
   };
 
@@ -2516,144 +2235,6 @@ export const QuranAIAssistant: React.FC<QuranAIAssistantProps> = ({
     }
   };
 
-  const handleSaveToLibrary = async (title: string, tableType: string, rows: any[], msgId?: string) => {
-    try {
-      const now = new Date().toLocaleDateString('ar-SA', {
-        weekday: 'long',
-        year: 'numeric',
-        month: 'long',
-        day: 'numeric',
-      });
-      const complexTitle = isDeveloper ? 'كافة مجمعات المنظومة' : (activeComplex?.name || 'مجمع النور القرآني');
-
-      let tableRowsHtml = '';
-      if (tableType === 'attendance') {
-        tableRowsHtml = rows
-          .map(
-            (r, idx) => `
-          <tr style="border-bottom: 1px solid #e2e8f0;">
-            <td style="padding: 8px 12px; text-align: center; color: #047857; font-weight: bold;">${idx + 1}</td>
-            <td style="padding: 8px 12px; font-weight: 700; color: #064e3b;">${r.name || ''}</td>
-            <td style="padding: 8px 12px; color: #334155;">${r.halaqahName || ''}</td>
-            <td style="padding: 8px 12px; text-align: center;">
-              <span style="display: inline-block; padding: 2px 10px; border-radius: 9999px; font-size: 11px; font-weight: bold; background: ${
-                r.status === 'حاضر' ? '#dcfce7; color: #15803d;' : r.status === 'غائب' ? '#fee2e2; color: #b91c1c;' : '#fef3c7; color: #b45309;'
-              }">
-                ${r.status || 'لم يُسجل'}
-              </span>
-            </td>
-            <td style="padding: 8px 12px; color: #0f766e;">${r.currentSurah || '-'}</td>
-          </tr>`
-          )
-          .join('');
-      } else if (tableType === 'recitation_archive') {
-        tableRowsHtml = rows
-          .map(
-            (r, idx) => `
-          <tr style="border-bottom: 1px solid #e2e8f0;">
-            <td style="padding: 8px 12px; text-align: center; color: #047857; font-weight: bold;">${idx + 1}</td>
-            <td style="padding: 8px 12px; font-weight: 700; color: #064e3b;">${r.studentName || r.name || ''}</td>
-            <td style="padding: 8px 12px; color: #334155;">${r.halaqahName || ''}</td>
-            <td style="padding: 8px 12px; color: #047857; font-weight: 600;">${r.newMemorization || '-'}</td>
-            <td style="padding: 8px 12px; text-align: center;">${r.facesLabel || `${r.facesCount || 0} وجه`}</td>
-            <td style="padding: 8px 12px; color: #0369a1;">${r.reviewAchieved || '-'}</td>
-            <td style="padding: 8px 12px; color: #64748b;">${r.teacherNotes || '-'}</td>
-            <td style="padding: 8px 12px; text-align: center; font-weight: bold; color: #b45309;">+${r.pointsEarned ?? r.totalPoints ?? 0}</td>
-          </tr>`
-          )
-          .join('');
-      } else if (tableType === 'violations') {
-        tableRowsHtml = rows
-          .map(
-            (r, idx) => `
-          <tr style="border-bottom: 1px solid #e2e8f0;">
-            <td style="padding: 8px 12px; text-align: center; color: #047857; font-weight: bold;">${idx + 1}</td>
-            <td style="padding: 8px 12px; font-weight: 700; color: #064e3b;">${r.name || ''}</td>
-            <td style="padding: 8px 12px; color: #334155;">${r.halaqahName || ''}</td>
-            <td style="padding: 8px 12px; text-align: center; color: #b91c1c; font-weight: bold;">${r.violationType || 'تنبيه'}</td>
-            <td style="padding: 8px 12px; color: #047857;">${r.actionTaken || '-'}</td>
-            <td style="padding: 8px 12px; text-align: center; color: #64748b;">${r.date || '-'}</td>
-            <td style="padding: 8px 12px; text-align: center; font-weight: bold; color: #dc2626;">${r.pointsDeducted ? `-${r.pointsDeducted}` : '0'}</td>
-          </tr>`
-          )
-          .join('');
-      } else {
-        tableRowsHtml = rows
-          .map(
-            (r, idx) => `
-          <tr style="border-bottom: 1px solid #e2e8f0;">
-            <td style="padding: 8px 12px; text-align: center; color: #047857; font-weight: bold;">${r.rank || idx + 1}</td>
-            <td style="padding: 8px 12px; font-weight: 700; color: #064e3b;">${r.name || ''}</td>
-            <td style="padding: 8px 12px; color: #334155;">${r.halaqahName || ''}</td>
-            <td style="padding: 8px 12px; text-align: center; color: #047857;">${r.level || 'متوسط'}</td>
-            <td style="padding: 8px 12px; color: #0f766e;">${r.currentSurah || '-'}</td>
-            <td style="padding: 8px 12px; color: #334155;">${r.dailyTarget || 'نصف وجه'}</td>
-            <td style="padding: 8px 12px; text-align: center; font-weight: bold; color: #b45309;">${r.totalPoints || 0}</td>
-          </tr>`
-          )
-          .join('');
-      }
-
-      const styledReportHtml = `
-<div style="font-family: 'Cairo', Arial, sans-serif; direction: rtl; padding: 20px; background: #ffffff; color: #064e3b; border-radius: 12px; border: 2px solid #047857;">
-  <div style="text-align: center; border-bottom: 2px solid #047857; padding-bottom: 16px; margin-bottom: 16px;">
-    <h2 style="margin: 0; color: #064e3b; font-size: 22px; font-weight: 800;">${title}</h2>
-    <p style="margin: 6px 0 0; color: #047857; font-size: 13px;">${complexTitle}  |  التاريخ: ${now}  |  عدد السجلات: ${rows.length}</p>
-  </div>
-  <table style="width: 100%; border-collapse: collapse; font-size: 12px; text-align: right;">
-    <thead>
-      <tr style="background: #064e3b; color: #ffffff;">
-        <th style="padding: 10px; width: 40px; text-align: center;">#</th>
-        <th style="padding: 10px;">اسم الطالب</th>
-        <th style="padding: 10px;">الحلقة</th>
-        ${tableType === 'attendance' ? '<th style="padding: 10px; text-align: center;">حالة الحضور</th><th style="padding: 10px;">السورة</th>' : tableType === 'violations' ? '<th style="padding: 10px; text-align: center;">نوع التنبيه</th><th style="padding: 10px;">الإجراء</th><th style="padding: 10px; text-align: center;">التاريخ</th><th style="padding: 10px; text-align: center;">الخصم</th>' : '<th style="padding: 10px; text-align: center;">المستوى</th><th style="padding: 10px;">السورة</th><th style="padding: 10px;">الورد</th><th style="padding: 10px; text-align: center;">النقاط</th>'}
-      </tr>
-    </thead>
-    <tbody>
-      ${tableRowsHtml}
-    </tbody>
-  </table>
-  <div style="margin-top: 20px; text-align: center; font-size: 11px; color: #64748b; border-top: 1px solid #e2e8f0; padding-top: 10px;">
-    تم التوليد والحفظ تلقائياً عبر المساعد القرآني الذكي - منصة عُمْرَان
-  </div>
-</div>`;
-
-      const libDoc: LibraryDocument = {
-        id: `lib_rep_${Date.now()}`,
-        title,
-        type: tableType === 'attendance' ? 'attendance_sheet' : 'pdf_report',
-        sectionCategory: tableType === 'attendance' ? 'attendance' : 'reports',
-        date: new Date().toISOString().split('T')[0],
-        createdAt: new Date().toISOString(),
-        createdBy: effectiveName,
-        createdByName: effectiveName,
-        htmlContent: styledReportHtml,
-        complexId: activeComplex?.id,
-        complexName: activeComplex?.name || 'مجمع تحفيظ القرآن الكريم',
-        fileSize: `${rows.length} سجل`,
-        tags: [tableType, 'المساعد_الذكي', 'تقرير'],
-      };
-
-      if (onSaveLibraryDoc) {
-        await onSaveLibraryDoc(libDoc, {
-          htmlContent: styledReportHtml,
-          mimeType: 'text/html',
-          fileExtension: '.html'
-        });
-      } else {
-        await OmranDataService.saveLibraryDocument(libDoc);
-      }
-
-      setSavedLibraryReports(prev => new Set([...prev, `lib_${msgId}`]));
-      showToast('تم حفظ التقرير بنجاح في مكتبة المجمع على Google Drive 📚✓');
-    } catch (err: any) {
-      if (err?.message === 'LIBRARY_NOT_LINKED') {
-        return;
-      }
-      showToast('تعذر حفظ التقرير في المكتبة');
-    }
-  };
-
   const handleCopyText = (text: string, msgId: string) => {
     navigator.clipboard.writeText(text);
     setCopiedMessageId(msgId);
@@ -2680,500 +2261,6 @@ export const QuranAIAssistant: React.FC<QuranAIAssistantProps> = ({
         setIsPlayingAudioUrl(null);
         showToast('تعذر تشغيل الملف الصوتي');
       });
-    }
-  };
-
-  // Certificate Canvas Renderer for Assistant
-  const renderCertificateCanvasForStudent = async (
-    studentName: string,
-    title: string,
-    occasionText: string,
-    templateId: string,
-    targetComplexName: string,
-    targetHalaqahName?: string
-  ): Promise<HTMLCanvasElement> => {
-    const canvas = document.createElement('canvas');
-    canvas.width = 1200;
-    canvas.height = 840;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) throw new Error('Canvas 2D context not available');
-
-    // 1. Draw Background based on templateId
-    if (templateId === 'platform_golden_honor') {
-      const grad = ctx.createLinearGradient(0, 0, 1200, 840);
-      grad.addColorStop(0, '#1c1917');
-      grad.addColorStop(0.5, '#292524');
-      grad.addColorStop(1, '#0c0a09');
-      ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, 1200, 840);
-
-      // Gold Borders
-      ctx.strokeStyle = '#f59e0b';
-      ctx.lineWidth = 14;
-      ctx.strokeRect(30, 30, 1140, 780);
-      ctx.strokeStyle = '#fbbf24';
-      ctx.lineWidth = 3;
-      ctx.strokeRect(50, 50, 1100, 740);
-    } else if (templateId === 'platform_islamic_classic') {
-      const grad = ctx.createLinearGradient(0, 0, 1200, 840);
-      grad.addColorStop(0, '#064e3b');
-      grad.addColorStop(0.5, '#042f2e');
-      grad.addColorStop(1, '#022c22');
-      ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, 1200, 840);
-
-      // Islamic ornate border
-      ctx.strokeStyle = '#d97706';
-      ctx.lineWidth = 16;
-      ctx.strokeRect(28, 28, 1144, 784);
-      ctx.strokeStyle = '#fef3c7';
-      ctx.lineWidth = 4;
-      ctx.strokeRect(52, 52, 1096, 736);
-    } else if (templateId === 'platform_blue_modern') {
-      const grad = ctx.createLinearGradient(0, 0, 1200, 840);
-      grad.addColorStop(0, '#0f172a');
-      grad.addColorStop(0.5, '#1e293b');
-      grad.addColorStop(1, '#020617');
-      ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, 1200, 840);
-
-      // Blue & Cyan borders
-      ctx.strokeStyle = '#38bdf8';
-      ctx.lineWidth = 12;
-      ctx.strokeRect(30, 30, 1140, 780);
-      ctx.strokeStyle = '#67e8f9';
-      ctx.lineWidth = 3;
-      ctx.strokeRect(48, 48, 1104, 744);
-    } else {
-      // Default: Royal Emerald (القالب الملكي الزمردي)
-      const grad = ctx.createRadialGradient(600, 420, 50, 600, 420, 700);
-      grad.addColorStop(0, '#064e3b');
-      grad.addColorStop(0.6, '#022c22');
-      grad.addColorStop(1, '#011c15');
-      ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, 1200, 840);
-
-      // Rich Emerald & Gold Border
-      ctx.strokeStyle = '#fbbf24';
-      ctx.lineWidth = 12;
-      ctx.strokeRect(28, 28, 1144, 784);
-      ctx.strokeStyle = '#34d399';
-      ctx.lineWidth = 3;
-      ctx.strokeRect(48, 48, 1104, 744);
-      ctx.strokeStyle = '#f59e0b';
-      ctx.lineWidth = 1.5;
-      ctx.strokeRect(58, 58, 1084, 724);
-    }
-
-    // Header: Complex Name
-    ctx.textAlign = 'center';
-    ctx.direction = 'rtl';
-    ctx.fillStyle = '#fde68a';
-    ctx.font = 'bold 24px Cairo, Amiri, sans-serif';
-    ctx.fillText(targetComplexName || 'مجمع حلقات القرآن الكريم', 600, 110);
-
-    // Calligraphy / Bismillah subtitle
-    ctx.fillStyle = '#6ee7b7';
-    ctx.font = '19px Amiri, Cairo, sans-serif';
-    ctx.fillText('بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ', 600, 150);
-
-    // Certificate Title (e.g. شكر وتقدير)
-    ctx.fillStyle = '#fbbf24';
-    ctx.font = '900 48px Cairo, Amiri, sans-serif';
-    ctx.fillText(title || 'شكر وتقدير وتميز', 600, 230);
-
-    // Subtitle / Intro phrase
-    ctx.fillStyle = '#e2e8f0';
-    ctx.font = '22px Cairo, sans-serif';
-    ctx.fillText('يَسرّ إدارة المجمع والحلقات القرآنية أن تمنح هذه الشهادة المباركة للطالب:', 600, 310);
-
-    // Student Name (Prominent Gold Banner)
-    ctx.fillStyle = '#ffffff';
-    ctx.font = '900 52px Cairo, Amiri, sans-serif';
-    ctx.shadowColor = 'rgba(0,0,0,0.8)';
-    ctx.shadowBlur = 12;
-    ctx.fillText(studentName, 600, 400);
-    ctx.shadowBlur = 0;
-
-    // Halaqah name
-    if (targetHalaqahName) {
-      ctx.fillStyle = '#86efac';
-      ctx.font = 'bold 20px Cairo, sans-serif';
-      ctx.fillText(`من ${targetHalaqahName}`, 600, 450);
-    }
-
-    // Occasion Text
-    ctx.fillStyle = '#f8fafc';
-    ctx.font = '22px Cairo, sans-serif';
-    const maxTextWidth = 860;
-    const words = (occasionText || 'تقديراً لجهوده المباركة وتفوقه في حفظ وتلاوة كتاب الله الكريم').split(' ');
-    let currentLine = '';
-    let lineY = 510;
-    for (const w of words) {
-      const testLine = currentLine ? `${currentLine} ${w}` : w;
-      if (ctx.measureText(testLine).width > maxTextWidth) {
-        ctx.fillText(currentLine, 600, lineY);
-        currentLine = w;
-        lineY += 36;
-      } else {
-        currentLine = testLine;
-      }
-    }
-    if (currentLine) {
-      ctx.fillText(currentLine, 600, lineY);
-    }
-
-    // Dua / Closing verse
-    ctx.fillStyle = '#fcd34d';
-    ctx.font = 'italic bold 21px Amiri, Cairo, sans-serif';
-    ctx.fillText('﴿وَفِي ذَٰلِكَ فَلْيَتَنَافَسِ الْمُتَنَافِسُونَ﴾', 600, lineY + 60);
-
-    // Signatures / Footer
-    const todayHijri = new Date().toLocaleDateString('ar-SA', { year: 'numeric', month: 'long', day: 'numeric' });
-    ctx.fillStyle = '#cbd5e1';
-    ctx.font = 'bold 18px Cairo, sans-serif';
-
-    // Right: Date
-    ctx.textAlign = 'right';
-    ctx.fillText(`التاريخ: ${todayHijri}`, 1040, 740);
-
-    // Left: Supervisor / Teacher signature
-    ctx.textAlign = 'left';
-    ctx.fillText(`المشرف العام: ${effectiveName}`, 160, 740);
-    ctx.fillStyle = '#94a3b8';
-    ctx.font = '15px Cairo, sans-serif';
-    ctx.fillText('الختم والاعتماد الرسمي', 160, 768);
-
-    return canvas;
-  };
-
-  // Export Separate Certificates (one PDF per student named by student)
-  const handlePrintSeparateCertificates = async (
-    msgId: string,
-    studentsToPrint: Student[],
-    title: string,
-    occasionText: string,
-    templateId: string
-  ) => {
-    if (!studentsToPrint || studentsToPrint.length === 0) {
-      showToast('يرجى تحديد طالب واحد على الأقل لإصدار الشهادة');
-      return;
-    }
-    setIsExportingCertificates(true);
-    showToast(`جاري إنشاء وتحميل ${studentsToPrint.length} شهادة منفصلة...`);
-
-    const issuedList: IssuedCertificate[] = [];
-    const compName = activeComplex?.name || 'المجمع القرآني';
-
-    try {
-      for (let i = 0; i < studentsToPrint.length; i++) {
-        const st = studentsToPrint[i];
-        const canvas = await renderCertificateCanvasForStudent(
-          st.name,
-          title,
-          occasionText,
-          templateId,
-          compName,
-          st.halaqahName
-        );
-
-        const pdf = new jsPDF({
-          orientation: 'landscape',
-          unit: 'mm',
-          format: 'a4',
-        });
-        const imgData = canvas.toDataURL('image/jpeg', 0.95);
-        pdf.addImage(imgData, 'JPEG', 0, 0, 297, 210);
-
-        const fileName = `شهادة_${st.name.replace(/\s+/g, '_')}.pdf`;
-        pdf.save(fileName);
-
-        const certItem: IssuedCertificate = {
-          id: `cert_${Date.now()}_${st.id}`,
-          studentId: st.id,
-          studentName: st.name,
-          halaqahId: st.halaqahId,
-          halaqahName: st.halaqahName,
-          complexId: activeComplex?.id,
-          complexName: compName,
-          occasion: 'شكر وتقدير وتميز',
-          occasionText,
-          certificateTitle: title,
-          templateId,
-          templateName: templateId === 'platform_golden_honor' ? 'وسام الشرف الذهبي' : templateId === 'platform_islamic_classic' ? 'الزخرفة الإسلامية' : 'القالب الزمردي الملكي',
-          templateType: 'ready',
-          signatureMode: 'auto',
-          teacherName: effectiveName,
-          supervisorName: activeComplex?.supervisorTeacherName || effectiveName,
-          dateArabic: new Date().toLocaleDateString('ar-SA'),
-          dateGregorian: new Date().toISOString().split('T')[0],
-          createdAt: new Date().toISOString(),
-          createdByName: effectiveName,
-        };
-        issuedList.push(certItem);
-
-        if (studentsToPrint.length > 1 && i < studentsToPrint.length - 1) {
-          await new Promise(r => setTimeout(r, 400));
-        }
-      }
-
-      if (onSaveCertificates && issuedList.length > 0) {
-        await onSaveCertificates(issuedList);
-      } else if (onSaveCertificate && issuedList.length > 0) {
-        for (const c of issuedList) {
-          await onSaveCertificate(c);
-        }
-      }
-
-      confetti({ particleCount: 70, spread: 60 });
-      showToast(`تم بنجاح تحميل ${studentsToPrint.length} شهادة منفصلة وحفظها بالأرشيف! 🎉`);
-    } catch (err: any) {
-      showToast('تعذر تصدير الشهادات: ' + (err?.message || ''));
-    } finally {
-      setIsExportingCertificates(false);
-    }
-  };
-
-  // Export Merged Certificates (all certificates in one PDF file)
-  const handlePrintMergedCertificates = async (
-    msgId: string,
-    studentsToPrint: Student[],
-    title: string,
-    occasionText: string,
-    templateId: string
-  ) => {
-    if (!studentsToPrint || studentsToPrint.length === 0) {
-      showToast('يرجى تحديد طالب واحد على الأقل لإصدار الشهادة');
-      return;
-    }
-    setIsExportingCertificates(true);
-    showToast(`جاري دمج وتصدير ${studentsToPrint.length} شهادة في ملف PDF واحد...`);
-
-    const issuedList: IssuedCertificate[] = [];
-    const compName = activeComplex?.name || 'المجمع القرآني';
-
-    try {
-      const pdf = new jsPDF({
-        orientation: 'landscape',
-        unit: 'mm',
-        format: 'a4',
-      });
-
-      for (let i = 0; i < studentsToPrint.length; i++) {
-        const st = studentsToPrint[i];
-        if (i > 0) {
-          pdf.addPage('a4', 'landscape');
-        }
-        const canvas = await renderCertificateCanvasForStudent(
-          st.name,
-          title,
-          occasionText,
-          templateId,
-          compName,
-          st.halaqahName
-        );
-        const imgData = canvas.toDataURL('image/jpeg', 0.95);
-        pdf.addImage(imgData, 'JPEG', 0, 0, 297, 210);
-
-        issuedList.push({
-          id: `cert_${Date.now()}_${st.id}`,
-          studentId: st.id,
-          studentName: st.name,
-          halaqahId: st.halaqahId,
-          halaqahName: st.halaqahName,
-          complexId: activeComplex?.id,
-          complexName: compName,
-          occasion: 'شكر وتقدير وتميز',
-          occasionText,
-          certificateTitle: title,
-          templateId,
-          templateName: 'شهادات مجمعة',
-          templateType: 'ready',
-          signatureMode: 'auto',
-          teacherName: effectiveName,
-          supervisorName: activeComplex?.supervisorTeacherName || effectiveName,
-          dateArabic: new Date().toLocaleDateString('ar-SA'),
-          dateGregorian: new Date().toISOString().split('T')[0],
-          createdAt: new Date().toISOString(),
-          createdByName: effectiveName,
-        });
-      }
-
-      pdf.save(`شهادات_مجمعة_${compName.replace(/\s+/g, '_')}_${studentsToPrint.length}.pdf`);
-
-      if (onSaveCertificates && issuedList.length > 0) {
-        await onSaveCertificates(issuedList);
-      } else if (onSaveCertificate && issuedList.length > 0) {
-        for (const c of issuedList) {
-          await onSaveCertificate(c);
-        }
-      }
-
-      confetti({ particleCount: 70, spread: 60 });
-      showToast(`تم بنجاح تصدير الملف المجمع (${studentsToPrint.length} شهادة) وحفظها بالأرشيف! 🎉`);
-    } catch (err: any) {
-      showToast('تعذر دمج وتصدير الشهادات: ' + (err?.message || ''));
-    } finally {
-      setIsExportingCertificates(false);
-    }
-  };
-
-  // Save Custom AI Certificate Template (Not counted towards 5 templates quota)
-  const handleSaveCustomAiTemplate = async (
-    msgId: string,
-    name: string,
-    title: string,
-    occasionText: string,
-    bgStyle: 'royal_emerald' | 'golden_honor' | 'islamic_classic' | 'blue_modern'
-  ) => {
-    if (!name.trim()) {
-      showToast('يرجى كتابة اسم النموذج');
-      return;
-    }
-    try {
-      const compName = activeComplex?.name || 'المجمع القرآني';
-      const canvas = await renderCertificateCanvasForStudent(
-        'اسم الطالب المكرّم',
-        title,
-        occasionText,
-        bgStyle === 'golden_honor' ? 'platform_golden_honor' : bgStyle === 'islamic_classic' ? 'platform_islamic_classic' : bgStyle === 'blue_modern' ? 'platform_blue_modern' : 'platform_emerald_royal',
-        compName,
-        'الحلقة النموذجية'
-      );
-      const imageUrl = canvas.toDataURL('image/jpeg', 0.85);
-
-      const newTemplate: CustomCertificateTemplate = {
-        id: `tpl_ai_${Date.now()}`,
-        complexId: activeComplex?.id,
-        name: name.trim(),
-        title: title.trim(),
-        occasionText: occasionText.trim(),
-        bgStyle,
-        isPlatformAiTemplate: true, // EXEMPT FROM 5 QUOTA!
-        imageUrl,
-        studentNamePosition: {
-          x: 50,
-          y: 48,
-          fontSize: 32,
-          fontFamily: 'Cairo',
-          color: '#fbbf24',
-          textAlign: 'center',
-          fontWeight: 'bold',
-          maxWidth: 80,
-        },
-        showDate: true,
-        datePosition: {
-          x: 82,
-          y: 88,
-          fontSize: 14,
-          fontFamily: 'Cairo',
-          color: '#cbd5e1',
-          textAlign: 'right',
-        },
-        createdByTeacherName: effectiveName,
-        createdAt: new Date().toISOString(),
-      };
-
-      if (activeComplex) {
-        const existingCustom = activeComplex.customCertificateTemplates || [];
-        const updatedComplex: QuranComplex = {
-          ...activeComplex,
-          customCertificateTemplates: [newTemplate, ...existingCustom.filter(t => t.id !== newTemplate.id)],
-        };
-
-        if (onSaveComplex) {
-          await onSaveComplex(updatedComplex);
-        } else {
-          await OmranDataService.saveComplex(updatedComplex);
-        }
-      }
-
-      confetti({ particleCount: 60, spread: 50 });
-      showToast(`تم بنجاح اعتماد قالب (${name.trim()}) لمجمعكم دون احتسابه من الـ 5 نماذج! 🎨`);
-
-      const confirmMsg: ChatMessage = {
-        id: `ai_tpl_confirm_${Date.now()}`,
-        sender: 'assistant',
-        text: `🎨 تم بنجاح حفظ واعتماد **${name.trim()}** ضمن قوالب مجمعكم الخاصة! هذا القالب محمي ومخصص لمجمعك فقط ولا يُحتسب ضمن النماذج الـ 5 المرفوعة، ويمكنك استخدامه فوراً في صنع الشهادات.`,
-        timestamp: new Date().toLocaleTimeString('ar-SA', { hour: '2-digit', minute: '2-digit' }),
-      };
-      setMessages(prev => {
-        const next = [...prev, confirmMsg];
-        saveSessionMessages(next, activeSessionId);
-        return next;
-      });
-    } catch (err: any) {
-      showToast('تعذر حفظ القالب: ' + (err?.message || ''));
-    }
-  };
-
-  // Quick Save Recitation Evaluation
-  const handleSaveEvaluationEdit = async (
-    student: Student,
-    newMem: string,
-    rev: string,
-    notes: string,
-    tomNew: string,
-    tomRev: string,
-    tomNote: string
-  ) => {
-    if (!onSaveEvaluation) {
-      showToast('دالة حفظ التقييم غير متاحة');
-      return;
-    }
-    try {
-      const today = new Date().toISOString().split('T')[0];
-      const updatedEval: StudentEvaluation = {
-        id: `eval_${Date.now()}_${student.id}`,
-        studentId: student.id,
-        studentName: student.name,
-        date: today,
-        attendanceStatus: 'حاضر',
-        pointsAwarded: 15,
-        criteriaScores: {},
-        generalNotes: notes,
-        recitationDetails: {
-          newMemorizationAchieved: newMem,
-          reviewAchieved: rev,
-          teacherNotes: notes,
-          tomorrowNewItem: tomNew ? {
-            id: `rec-new-${Date.now()}`,
-            type: 'new' as const,
-            surahNumber: (student as any).currentSurahNumber || 1,
-            surahName: tomNew,
-            fromAyah: 1,
-            toAyah: 10,
-          } : undefined,
-          tomorrowReviewItem: tomRev ? {
-            id: `rec-rev-${Date.now()}`,
-            type: 'review' as const,
-            surahNumber: 1,
-            surahName: tomRev,
-            fromAyah: 1,
-            toAyah: 10,
-          } : undefined,
-          tomorrowDailyNote: tomNote,
-        },
-      };
-
-      await onSaveEvaluation(updatedEval);
-      confetti({ particleCount: 50, spread: 50 });
-      showToast(`تم تحديث وحفظ تقييم الطالب ${student.name} بنجاح ✓`);
-      setEditingEvalStudent(null);
-
-      const confirmMsg: ChatMessage = {
-        id: `ai_eval_saved_${Date.now()}`,
-        sender: 'assistant',
-        text: `تم بنجاح تحديث واعتماد سجل تسميع وتقييم الطالب **${student.name}** لليوم، وتثبيت مقرر الغد (${tomNew || 'حسب الورد المعتمد'}).`,
-        timestamp: new Date().toLocaleTimeString('ar-SA', { hour: '2-digit', minute: '2-digit' }),
-      };
-      setMessages(prev => {
-        const next = [...prev, confirmMsg];
-        saveSessionMessages(next, activeSessionId);
-        return next;
-      });
-    } catch (err: any) {
-      showToast('تعذر حفظ التقييم: ' + (err?.message || ''));
     }
   };
 
@@ -3348,12 +2435,12 @@ export const QuranAIAssistant: React.FC<QuranAIAssistantProps> = ({
                   <button
                     type="button"
                     onClick={() => setShowCurrentChatClearConfirm(prev => !prev)}
-                    className="p-1.5 rounded-xl border-2 border-b-4 transition-all cursor-pointer active:translate-y-[1px] hover:bg-red-50 hover:border-red-200 hover:text-red-600"
+                    className="p-1.5 rounded-xl border-2 border-b-4 transition-all cursor-pointer active:translate-y-[1px] hover:brightness-95"
                     style={{
                       backgroundColor: inputBgColor,
                       borderColor: borderColor,
                       borderBottomColor: cardShadow,
-                      color: '#DC2626',
+                      color: accentInk,
                     }}
                     title="مسح المحادثة الحالية والبدء من جديد"
                   >
@@ -3421,12 +2508,12 @@ export const QuranAIAssistant: React.FC<QuranAIAssistantProps> = ({
                   <button
                     type="button"
                     onClick={() => setIsOpen(false)}
-                    className="p-1.5 rounded-xl border-2 border-b-4 transition-all cursor-pointer active:translate-y-[1px] hover:bg-red-50"
+                    className="p-1.5 rounded-xl border-2 border-b-4 transition-all cursor-pointer active:translate-y-[1px] hover:brightness-95"
                     style={{
                       backgroundColor: inputBgColor,
                       borderColor: borderColor,
                       borderBottomColor: cardShadow,
-                      color: '#DC2626',
+                      color: textColor,
                     }}
                     title="إغلاق النافذة (Esc)"
                   >
@@ -3756,7 +2843,7 @@ export const QuranAIAssistant: React.FC<QuranAIAssistantProps> = ({
                             <p className="text-xs font-bold leading-relaxed" style={{ color: subtextColor }}>
                               تم توحيد تسجيل واستقبال الطلاب ليتم حصراً عبر بوابة ورابط تسجيل المجمع، حيث يمر الطالب بفحص المقابلة التشخيصية الشاملة ثم تُرسل نتائجه مباشرة إلى المشرف لاعتماد تسكينه.
                             </p>
-                            <div className="pt-1">
+                            <div className="pt-1 space-y-2">
                               <span
                                 style={{
                                   backgroundColor: accentSoft,
@@ -3767,6 +2854,27 @@ export const QuranAIAssistant: React.FC<QuranAIAssistantProps> = ({
                               >
                                 يرجى استخدام زر «بوابة رابط تسجيل المجمع» في واجهة الطلاب لمشاركة الرابط واستقبال الطلبات
                               </span>
+                              {isTabAllowedForRole('students') && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleSafeNavigateTab('students', {
+                                      highlightId: 'portal-link',
+                                      searchQuery: 'بوابة التسجيل',
+                                    })
+                                  }
+                                  style={{
+                                    backgroundColor: accentColor,
+                                    borderColor: accentColor,
+                                    borderBottomColor: accentShadow,
+                                    color: accentText,
+                                  }}
+                                  className="w-full py-2 px-3 rounded-xl border-2 border-b-4 font-black text-xs flex items-center justify-center gap-1.5 cursor-pointer hover:brightness-105 active:translate-y-[1px] transition-all"
+                                >
+                                  <ExternalLink className="w-3.5 h-3.5" />
+                                  <span>الانتقال إلى قسم الطلاب وبوابة التسجيل</span>
+                                </button>
+                              )}
                             </div>
                           </div>
                         )}
@@ -3866,37 +2974,23 @@ export const QuranAIAssistant: React.FC<QuranAIAssistantProps> = ({
                                   <span>Excel</span>
                                 </button>
 
-                                {/* Save in Library */}
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    handleSaveToLibrary(
-                                      msg.action?.title || 'تقرير',
-                                      msg.action?.tableType || 'general',
-                                      msg.action?.data?.students || msg.action?.data?.rows || [],
-                                      msg.id
-                                    )
-                                  }
-                                  style={{
-                                    backgroundColor: savedLibraryReports.has(`lib_${msg.id}`) ? accentColor : accentSoft,
-                                    borderColor: savedLibraryReports.has(`lib_${msg.id}`) ? accentColor : accentSoftBorder,
-                                    color: savedLibraryReports.has(`lib_${msg.id}`) ? accentText : accentInk,
-                                  }}
-                                  className="px-2.5 py-1 rounded-xl border-2 text-[11px] font-black flex items-center gap-1 cursor-pointer transition-all active:scale-95"
-                                  title="حفظ التقرير في مكتبة المنصة"
-                                >
-                                  {savedLibraryReports.has(`lib_${msg.id}`) ? (
-                                    <>
-                                      <BookmarkCheck className="w-3.5 h-3.5" />
-                                      <span>محفوظ بالمكتبة ✓</span>
-                                    </>
-                                  ) : (
-                                    <>
-                                      <Bookmark className="w-3.5 h-3.5" />
-                                      <span>حفظ في المكتبة</span>
-                                    </>
-                                  )}
-                                </button>
+                                {/* Open Library Section (Read-Only Shortcut) */}
+                                {isTabAllowedForRole('library') && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleSafeNavigateTab('library')}
+                                    style={{
+                                      backgroundColor: accentSoft,
+                                      borderColor: accentSoftBorder,
+                                      color: accentInk,
+                                    }}
+                                    className="px-2.5 py-1 rounded-xl border-2 text-[11px] font-black flex items-center gap-1 cursor-pointer transition-all active:scale-95"
+                                    title="الانتقال إلى قسم المكتبة"
+                                  >
+                                    <ExternalLink className="w-3.5 h-3.5" />
+                                    <span>قسم المكتبة</span>
+                                  </button>
+                                )}
                               </div>
                             </div>
 
@@ -4183,7 +3277,7 @@ export const QuranAIAssistant: React.FC<QuranAIAssistantProps> = ({
                                             </td>
                                             <td className="p-2 text-[var(--omran-muted)] truncate max-w-[130px]">{s.reviewAchieved || '-'}</td>
                                             <td className="p-2 text-[var(--omran-muted)] truncate max-w-[130px]">{s.teacherNotes || '-'}</td>
-                                            <td className="p-2 text-center font-black text-[var(--omran-accent-ink)] font-mono">+{s.pointsEarned ?? s.totalPoints ?? 0}</td>
+                                            <td className="p-2 text-center font-black text-[var(--omran-accent-ink)] font-mono">+{roundMax2(Number(s.pointsEarned ?? s.totalPoints ?? 0))}</td>
                                           </>
                                         ) : msg.action?.tableType === 'custom_students_progress' || msg.action?.tableType === 'students_comparison' ? (
                                           <>
@@ -4193,14 +3287,14 @@ export const QuranAIAssistant: React.FC<QuranAIAssistantProps> = ({
                                             <td className="p-2 text-[var(--omran-accent-ink)] font-bold">{s.currentPosition || s.currentSurah || '-'}</td>
                                             <td className="p-2 text-center">
                                               <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-black text-[10px] border border-emerald-200">
-                                                {s.facesLabel || `${s.totalFaces ?? s.facesCount ?? 0} وجه`}
+                                                {s.facesLabel || `${roundMax2(Number(s.totalFaces ?? s.facesCount ?? 0))} وجه`}
                                               </span>
                                             </td>
                                             <td className="p-2 text-center font-black text-emerald-700">{s.attendanceRate || '100%'}</td>
                                             <td className="p-2 text-center text-[10px]">
                                               <span className="text-emerald-700 font-black">🟢 {s.presentDays ?? '-'}</span> / <span className="text-red-600 font-black">🔴 {s.absentDays ?? '-'}</span>
                                             </td>
-                                            <td className="p-2 text-center font-black text-[var(--omran-accent-ink)] font-mono">{s.totalPoints ?? s.points ?? 0}</td>
+                                            <td className="p-2 text-center font-black text-[var(--omran-accent-ink)] font-mono">{roundMax2(Number(s.totalPoints ?? s.points ?? 0))}</td>
                                           </>
                                         ) : msg.action?.tableType === 'attendance' ? (
                                           <>
@@ -4247,7 +3341,7 @@ export const QuranAIAssistant: React.FC<QuranAIAssistantProps> = ({
                                             <td className="p-2 text-[var(--omran-text)] font-bold">{s.currentSurah || '-'}</td>
                                             <td className="p-2 text-[var(--omran-muted)]">{s.dailyTarget || 'نصف وجه'}</td>
                                             <td className="p-2 text-center font-black text-[var(--omran-accent-ink)] font-mono">
-                                              {s.totalPoints || 0}
+                                              {roundMax2(Number(s.totalPoints || 0))}
                                             </td>
                                           </>
                                         ) : msg.action?.tableType === 'teachers' ? (
@@ -4284,11 +3378,11 @@ export const QuranAIAssistant: React.FC<QuranAIAssistantProps> = ({
                                             <td className="p-2 text-[var(--omran-muted)] truncate max-w-[130px]">{s.reviewAchieved || '-'}</td>
                                             <td className="p-2 text-center">
                                               <span className="px-2 py-0.5 rounded-full bg-[var(--omran-accent-soft)] text-[var(--omran-accent-ink)] font-black text-[10px] border border-[var(--omran-accent-soft-border)]">
-                                                {s.facesLabel || `${s.totalFaces ?? 0} وجه`}
+                                                {s.facesLabel || `${roundMax2(Number(s.totalFaces ?? 0))} وجه`}
                                               </span>
                                             </td>
                                             <td className="p-2 text-center font-black text-emerald-700">{s.attendanceRate || '100%'}</td>
-                                            <td className="p-2 text-center font-black text-[var(--omran-accent-ink)] font-mono">+{s.totalPoints ?? s.points ?? 0}</td>
+                                            <td className="p-2 text-center font-black text-[var(--omran-accent-ink)] font-mono">+{roundMax2(Number(s.totalPoints ?? s.points ?? 0))}</td>
                                             <td className="p-2 text-[var(--omran-muted)] truncate max-w-[120px]">{s.teacherNotes || '-'}</td>
                                           </>
                                         ) : (
@@ -4303,7 +3397,7 @@ export const QuranAIAssistant: React.FC<QuranAIAssistantProps> = ({
                                             </td>
                                             <td className="p-2 text-[var(--omran-text)] font-bold">{s.currentSurah || '-'}</td>
                                             <td className="p-2 text-[var(--omran-muted)]">{s.dailyTarget || 'نصف وجه'}</td>
-                                            <td className="p-2 text-center font-black text-[var(--omran-accent-ink)]">{s.totalPoints || 0}</td>
+                                            <td className="p-2 text-center font-black text-[var(--omran-accent-ink)]">{roundMax2(Number(s.totalPoints || 0))}</td>
                                           </>
                                         )}
                                       </tr>
@@ -4485,247 +3579,212 @@ export const QuranAIAssistant: React.FC<QuranAIAssistantProps> = ({
                         )}
 
                         {/* ---------------------------------------------------- */}
-                        {/* 3. Delete Student Confirmation Card                 */}
+                        {/* 3. Delete Student Guidance & Shortcut Card (Read-Only) */}
                         {/* ---------------------------------------------------- */}
-                        {msg.action?.type === 'CONFIRM_DELETE_STUDENT' && (
-                          <div className="mt-3 p-3.5 rounded-2xl bg-red-50 border-2 border-red-200 border-b-4 border-b-red-300 text-xs text-red-950 space-y-2.5">
-                            <div className="flex items-center gap-1.5 font-black text-red-700 border-b border-red-200 pb-1.5">
-                              <AlertTriangle className="w-4 h-4 text-red-600" />
-                              <span>تأكيد طلب حذف طالب من المنظومة</span>
-                            </div>
-                            <p className="text-red-950 text-[12px] font-bold leading-relaxed">
-                              هل تؤكد حذف الطالب: <strong className="text-red-700 font-black">{msg.action.data?.studentName}</strong> من حلقة ({msg.action.data?.halaqahName})؟
-                            </p>
-                            <p className="text-[11px] text-red-700 font-bold">
-                              * سيتم حذف كافة سجلات الطالب وتقييماته نهائياً من المنظومة.
-                            </p>
-                            <div className="flex gap-2 pt-1">
-                              <button
-                                disabled={actionInProgress === msg.action.data?.studentId}
-                                onClick={() =>
-                                  handleExecuteDeleteStudent(
-                                    msg.action?.data?.studentId,
-                                    msg.action?.data?.studentName
-                                  )
-                                }
-                                className="flex-1 py-2 bg-[#DC2626] hover:bg-[#B91C1C] border-b-4 border-[#991B1B] text-white rounded-xl font-black text-xs flex items-center justify-center gap-1 cursor-pointer transition-all active:translate-y-[1px] disabled:opacity-50"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                                <span>نعم، احذف الطالب نهائياً</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setMessages(prev => [
-                                    ...prev,
-                                    {
-                                      id: `ai_cancel_${Date.now()}`,
-                                      sender: 'assistant',
-                                      text: 'تم إلغاء إجراء الحذف بناءً على رغبتكم.',
-                                      timestamp: new Date().toLocaleTimeString('ar-SA', { hour: '2-digit', minute: '2-digit' }),
-                                    },
-                                  ]);
-                                }}
-                                style={{ backgroundColor: cardColor, borderColor: borderColor, color: textColor }}
-                                className="px-3 py-2 border-2 rounded-xl font-black text-xs transition-colors cursor-pointer"
-                              >
-                                إلغاء
-                              </button>
-                            </div>
-
-                            {/* Role-specific Navigation Button */}
-                            <div className="pt-1">
-                              {isDeveloper ? (
+                        {msg.action?.type === 'CONFIRM_DELETE_STUDENT' && (() => {
+                          const targetTab = isDeveloper ? 'accounts' : 'students';
+                          const targetId = msg.action?.data?.studentId;
+                          return (
+                            <div
+                              style={{
+                                backgroundColor: inputBgColor,
+                                borderColor: borderColor,
+                                borderBottomColor: cardShadow,
+                                color: textColor,
+                              }}
+                              className="mt-3 p-4 rounded-2xl border-2 border-b-4 text-xs space-y-2.5"
+                            >
+                              <div className="flex items-center gap-1.5 font-black border-b pb-2" style={{ borderColor: borderColor, color: accentInk }}>
+                                <ExternalLink className="w-4 h-4" style={{ color: accentColor }} />
+                                <span>اختصار مباشر: إدارة ملف الطالب ({msg.action.data?.studentName})</span>
+                              </div>
+                              <p className="text-[12px] font-bold leading-relaxed" style={{ color: textColor }}>
+                                يعمل المساعد بصلاحية قراءة وإرشاد فقط حفاظاً على سلامة بيانات المنظومة. للتحقق من حذف الطالب <strong style={{ color: accentInk }}>{msg.action.data?.studentName}</strong> ({msg.action.data?.halaqahName || 'الحلقة'})، تفضل بالانتقال مباشرة عبر الزر أدناه (سيومض الطالب ومضتين بألوان ثيم المجمع).
+                              </p>
+                              {isTabAllowedForRole(targetTab) && (
                                 <button
                                   type="button"
-                                  onClick={() => {
-                                    if (onNavigateTab) {
-                                      onNavigateTab('accounts', {
-                                        studentId: msg.action.data?.studentId,
-                                        subTab: 'students',
-                                        searchQuery: msg.action.data?.studentName
-                                      });
-                                    }
-                                    setIsOpen(false);
-                                    setTimeout(() => {
-                                      triggerComplexThemePulse(msg.action.data?.studentId);
-                                    }, 120);
-                                  }}
+                                  onClick={() =>
+                                    handleSafeNavigateTab(targetTab, {
+                                      studentId: targetId,
+                                      highlightId: targetId,
+                                      itemId: targetId,
+                                      subTab: isDeveloper ? 'students' : undefined,
+                                      searchQuery: msg.action?.data?.studentName,
+                                    })
+                                  }
                                   style={{ backgroundColor: accentColor, borderColor: accentColor, borderBottomColor: accentShadow, color: accentText }}
-                                  className="w-full py-2 px-3 rounded-xl border-2 border-b-4 font-black text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer"
+                                  className="w-full py-2.5 px-3 rounded-xl border-2 border-b-4 font-black text-xs flex items-center justify-center gap-1.5 hover:brightness-105 active:translate-y-[1px] transition-all cursor-pointer"
                                 >
                                   <ExternalLink className="w-3.5 h-3.5" />
-                                  <span>الانتقال لملف الطالب في قسم الحسابات</span>
-                                </button>
-                              ) : (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    if (onNavigateTab) {
-                                      onNavigateTab('students', {
-                                        studentId: msg.action.data?.studentId,
-                                        searchQuery: msg.action.data?.studentName
-                                      });
-                                    }
-                                    setIsOpen(false);
-                                    setTimeout(() => {
-                                      triggerComplexThemePulse(msg.action.data?.studentId);
-                                    }, 120);
-                                  }}
-                                  style={{ backgroundColor: accentColor, borderColor: accentColor, borderBottomColor: accentShadow, color: accentText }}
-                                  className="w-full py-2 px-3 rounded-xl border-2 border-b-4 font-black text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer"
-                                >
-                                  <ExternalLink className="w-3.5 h-3.5" />
-                                  <span>الانتقال لتسجيل الطلاب وتأكيد الحذف مباشرة</span>
+                                  <span>{isDeveloper ? 'الانتقال لملف الطالب في قسم الحسابات' : 'الانتقال لملف الطالب في قسم الطلاب'}</span>
                                 </button>
                               )}
                             </div>
-                          </div>
-                        )}
+                          );
+                        })()}
 
                         {/* ---------------------------------------------------- */}
-                        {/* 3. Direct Platform Navigation & Location Card       */}
+                        {/* 3. Direct Platform Navigation & Highlight Shortcut   */}
                         {/* ---------------------------------------------------- */}
-                        {msg.action?.type === 'NAVIGATE' && msg.action.data && (
-                          <div
-                            style={{
-                              backgroundColor: inputBgColor,
-                              borderColor: borderColor,
-                              borderBottomColor: cardShadow,
-                              color: textColor,
-                            }}
-                            className="mt-3 p-4 rounded-2xl border-2 border-b-4 text-xs space-y-3"
-                          >
-                            <div className="flex items-center justify-between border-b pb-2.5" style={{ borderColor: borderColor }}>
-                              <div className="flex items-center gap-2">
-                                <div
+                        {(msg.action?.type === 'NAVIGATE' || msg.action?.type === 'NAVIGATE_AND_HIGHLIGHT') && msg.action.data && (() => {
+                          const navTab = msg.action.data.tab || 'home';
+                          const allowed = isTabAllowedForRole(navTab);
+                          const highlightId = msg.action.data.highlightId || msg.action.data.itemId || msg.action.data.studentId || msg.action.data.meta?.highlightId;
+                          return (
+                            <div
+                              style={{
+                                backgroundColor: inputBgColor,
+                                borderColor: borderColor,
+                                borderBottomColor: cardShadow,
+                                color: textColor,
+                              }}
+                              className="mt-3 p-4 rounded-2xl border-2 border-b-4 text-xs space-y-3"
+                            >
+                              <div className="flex items-center justify-between border-b pb-2.5" style={{ borderColor: borderColor }}>
+                                <div className="flex items-center gap-2">
+                                  <div
+                                    style={{ backgroundColor: accentSoft, borderColor: accentSoftBorder, color: accentInk }}
+                                    className="w-8 h-8 rounded-xl border flex items-center justify-center"
+                                  >
+                                    <ExternalLink className="w-4 h-4" />
+                                  </div>
+                                  <div>
+                                    <span className="font-black text-sm block" style={{ color: accentInk }}>
+                                      {msg.action.title || `الانتقال إلى ${msg.action.data?.tabName || 'القسم'}`}
+                                    </span>
+                                    <span className="text-[11px] font-bold" style={{ color: subtextColor }}>
+                                      رابط اختصار مباشر وموقع الشاشة بالمنظومة
+                                    </span>
+                                  </div>
+                                </div>
+                                <span
                                   style={{ backgroundColor: accentSoft, borderColor: accentSoftBorder, color: accentInk }}
-                                  className="w-8 h-8 rounded-xl border flex items-center justify-center"
+                                  className="px-2 py-0.5 rounded-full text-[10px] font-black border"
+                                >
+                                  موقع معتمد
+                                </span>
+                              </div>
+
+                              <p className="text-[11.5px] font-bold leading-relaxed" style={{ color: subtextColor }}>
+                                {msg.action.data?.description || `يمكنك الانتقال فوراً إلى ${msg.action.data?.tabName || 'هذا القسم'} بنقرة واحدة أدناه:`}
+                              </p>
+
+                              {allowed ? (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleSafeNavigateTab(navTab, {
+                                      ...(msg.action?.data?.meta || {}),
+                                      highlightId,
+                                      itemId: highlightId || msg.action?.data?.itemId,
+                                      studentId: msg.action?.data?.studentId || msg.action?.data?.meta?.studentId,
+                                      subTab: msg.action?.data?.subTab || msg.action?.data?.meta?.subTab,
+                                      searchQuery: msg.action?.data?.searchQuery || msg.action?.data?.meta?.searchQuery,
+                                    })
+                                  }
+                                  style={{ backgroundColor: accentColor, borderColor: accentColor, borderBottomColor: accentShadow, color: accentText }}
+                                  className="w-full py-2.5 px-4 rounded-xl border-2 border-b-4 font-black text-xs flex items-center justify-center gap-2 transition-all cursor-pointer active:translate-y-[1px]"
                                 >
                                   <ExternalLink className="w-4 h-4" />
-                                </div>
-                                <div>
-                                  <span className="font-black text-sm block" style={{ color: accentInk }}>
-                                    {msg.action.title || `الانتقال إلى ${msg.action.data?.tabName || 'القسم'}`}
-                                  </span>
-                                  <span className="text-[11px] font-bold" style={{ color: subtextColor }}>
-                                    رابط اختصار مباشر وموقع الشاشة بالمنظومة
-                                  </span>
-                                </div>
-                              </div>
-                              <span
-                                style={{ backgroundColor: accentSoft, borderColor: accentSoftBorder, color: accentInk }}
-                                className="px-2 py-0.5 rounded-full text-[10px] font-black border"
-                              >
-                                موقع معتمد
-                              </span>
+                                  <span>{msg.action.data?.buttonLabel || `الانتقال فوراً إلى ${msg.action.data?.tabName || 'القسم'}`}</span>
+                                </button>
+                              ) : (
+                                <span
+                                  style={{ backgroundColor: accentSoft, borderColor: accentSoftBorder, color: accentInk }}
+                                  className="text-[11px] font-black px-3 py-1.5 rounded-xl border block text-center"
+                                >
+                                  هذا القسم مخصص لصلاحيات أعلى في المنظومة
+                                </span>
+                              )}
                             </div>
-
-                            <p className="text-[11.5px] font-bold leading-relaxed" style={{ color: subtextColor }}>
-                              {msg.action.data?.description || `يمكنك الانتقال فوراً إلى ${msg.action.data?.tabName || 'هذا القسم'} بنقرة واحدة أدناه:`}
-                            </p>
-
-                            <button
-                              type="button"
-                              onClick={() => {
-                                if (onNavigateTab && msg.action?.data?.tab) {
-                                  onNavigateTab(msg.action.data.tab, msg.action.data.meta);
-                                  setIsOpen(false);
-                                }
-                              }}
-                              style={{ backgroundColor: accentColor, borderColor: accentColor, borderBottomColor: accentShadow, color: accentText }}
-                              className="w-full py-2.5 px-4 rounded-xl border-2 border-b-4 font-black text-xs flex items-center justify-center gap-2 transition-all cursor-pointer active:translate-y-[1px]"
-                            >
-                              <ExternalLink className="w-4 h-4" />
-                              <span>الانتقال فوراً إلى {msg.action.data?.tabName || 'القسم'}</span>
-                            </button>
-                          </div>
-                        )}
+                          );
+                        })()}
 
                         {/* ---------------------------------------------------- */}
-                        {/* 3.1 Universal Deletion Navigation & 3-Pulse Card    */}
+                        {/* 3.1 Universal Deletion Navigation & 2-Pulse Card    */}
                         {/* ---------------------------------------------------- */}
-                        {msg.action?.type === 'NAVIGATE_TO_DELETE_ITEM' && (
-                          <div
-                            style={{
-                              backgroundColor: inputBgColor,
-                              borderColor: borderColor,
-                              borderBottomColor: cardShadow,
-                              color: textColor,
-                            }}
-                            className="mt-3 p-4 rounded-2xl border-2 border-b-4 text-xs space-y-3"
-                          >
-                            <div className="flex items-center justify-between border-b pb-2.5" style={{ borderColor: borderColor }}>
-                              <div className="flex items-center gap-2">
-                                <div className="w-8 h-8 rounded-xl bg-red-50 border border-red-200 text-red-600 flex items-center justify-center">
-                                  <Trash2 className="w-4 h-4" />
-                                </div>
-                                <div>
-                                  <span className="font-black text-sm block" style={{ color: textColor }}>
-                                    {msg.action.title || 'الانتقال المباشر وتحديد العنصر للحذف'}
-                                  </span>
-                                  <span className="text-[10px] font-bold" style={{ color: accentInk }}>
-                                    {msg.action.data?.itemName} • قسم {msg.action.data?.tab === 'students' ? 'الطلاب' : msg.action.data?.tab === 'settings' ? 'الإعدادات والحلقات' : msg.action.data?.tab === 'library' ? 'المكتبة' : msg.action.data?.tab === 'certificates' ? 'الشهادات' : msg.action.data?.tab === 'teacher_attendance' ? 'حضور المعلمين' : msg.action.data?.tab === 'behavior' ? 'السلوك والمخالفات' : 'المنظومة'}
-                                  </span>
-                                </div>
-                              </div>
-                              <span
-                                style={{ backgroundColor: accentSoft, borderColor: accentSoftBorder, color: accentInk }}
-                                className="text-[10px] px-2.5 py-1 rounded-full font-black border"
-                              >
-                                اختصار مباشر
-                              </span>
-                            </div>
-
-                            <p className="text-[12px] font-bold leading-relaxed" style={{ color: textColor }}>
-                              صيانةً لكتاب الله وبيانات حلقاته المباركة من أي محو عارض، تفضل بالانتقال المباشر لمراجعة وتأكيد حذف: <strong style={{ color: accentInk }}>{msg.action.data?.itemName}</strong>.
-                            </p>
-
+                        {msg.action?.type === 'NAVIGATE_TO_DELETE_ITEM' && (() => {
+                          const targetTab = msg.action?.data?.tab || 'students';
+                          const targetId = msg.action?.data?.highlightId || msg.action?.data?.itemId || msg.action?.data?.studentId;
+                          return (
                             <div
-                              style={{ backgroundColor: accentSoft, borderColor: accentSoftBorder, color: accentInk }}
-                              className="p-2.5 rounded-xl border text-[11px] font-bold flex items-center gap-2"
-                            >
-                              <Sparkles className="w-4 h-4 shrink-0" style={{ color: accentColor }} />
-                              <span>
-                                فور الضغط على الزر أدناه، <strong>سيُغلق المساعد ويومض العنصر 3 ومضات بألوان ثيم المجمع</strong> للتأكد من تحديده بدقة.
-                              </span>
-                            </div>
-
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const targetTab = msg.action?.data?.tab || 'students';
-                                const targetId = msg.action?.data?.highlightId || msg.action?.data?.itemId || msg.action?.data?.studentId;
-                                if (onNavigateTab) {
-                                  onNavigateTab(targetTab, {
-                                    studentId: msg.action?.data?.studentId || targetId,
-                                    initialStudentToDeleteId: targetId,
-                                    highlightId: targetId,
-                                    itemId: targetId,
-                                    searchQuery: msg.action?.data?.searchQuery || msg.action?.data?.studentName,
-                                    subTab: msg.action?.data?.subTab,
-                                    action: 'delete'
-                                  });
-                                }
-                                setIsOpen(false);
-                                setTimeout(() => {
-                                  dispatchHighlightItem(targetId, msg.action?.data?.itemType);
-                                  triggerComplexThemePulse(targetId);
-                                }, 120);
-                              }}
                               style={{
-                                backgroundColor: accentColor,
-                                borderColor: accentColor,
-                                borderBottomColor: accentShadow,
-                                color: accentText,
+                                backgroundColor: inputBgColor,
+                                borderColor: borderColor,
+                                borderBottomColor: cardShadow,
+                                color: textColor,
                               }}
-                              className="w-full py-2.5 px-3 rounded-xl border-2 border-b-4 font-black text-xs flex items-center justify-center gap-2 hover:brightness-105 active:translate-y-[1px] transition-all cursor-pointer"
+                              className="mt-3 p-4 rounded-2xl border-2 border-b-4 text-xs space-y-3"
                             >
-                              <ExternalLink className="w-4 h-4" />
-                              <span>الانتقال لموضع العنصر الآن</span>
-                            </button>
-                          </div>
-                        )}
+                              <div className="flex items-center justify-between border-b pb-2.5" style={{ borderColor: borderColor }}>
+                                <div className="flex items-center gap-2">
+                                  <div
+                                    style={{ backgroundColor: accentSoft, borderColor: accentSoftBorder, color: accentInk }}
+                                    className="w-8 h-8 rounded-xl border flex items-center justify-center"
+                                  >
+                                    <ExternalLink className="w-4 h-4" />
+                                  </div>
+                                  <div>
+                                    <span className="font-black text-sm block" style={{ color: textColor }}>
+                                      {msg.action.title || 'الانتقال المباشر وتحديد العنصر'}
+                                    </span>
+                                    <span className="text-[10px] font-bold" style={{ color: accentInk }}>
+                                      {msg.action.data?.itemName} • قسم {targetTab === 'students' ? 'الطلاب' : targetTab === 'settings' ? 'الإعدادات والحلقات' : targetTab === 'library' ? 'المكتبة' : targetTab === 'certificates' ? 'الشهادات' : targetTab === 'teacher_attendance' ? 'حضور المعلمين' : targetTab === 'behavior' ? 'السلوك والمخالفات' : 'المنظومة'}
+                                    </span>
+                                  </div>
+                                </div>
+                                <span
+                                  style={{ backgroundColor: accentSoft, borderColor: accentSoftBorder, color: accentInk }}
+                                  className="text-[10px] px-2.5 py-1 rounded-full font-black border"
+                                >
+                                  اختصار مباشر
+                                </span>
+                              </div>
+
+                              <p className="text-[12px] font-bold leading-relaxed" style={{ color: textColor }}>
+                                صيانةً لبيانات الحلقات المباركة من أي تعديل عارض، المساعد الذكي للقراءة فقط. تفضل بالانتقال المباشر لمراجعة وتأكيد الإجراء على: <strong style={{ color: accentInk }}>{msg.action.data?.itemName}</strong>.
+                              </p>
+
+                              <div
+                                style={{ backgroundColor: accentSoft, borderColor: accentSoftBorder, color: accentInk }}
+                                className="p-2.5 rounded-xl border text-[11px] font-bold flex items-center gap-2"
+                              >
+                                <Sparkles className="w-4 h-4 shrink-0" style={{ color: accentColor }} />
+                                <span>
+                                  فور الضغط على الزر أدناه، <strong>سيُغلق المساعد ويومض العنصر ومضتين بألوان ثيم المجمع</strong> للتأكد من تحديده بدقة.
+                                </span>
+                              </div>
+
+                              {isTabAllowedForRole(targetTab) && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleSafeNavigateTab(targetTab, {
+                                      studentId: msg.action?.data?.studentId || targetId,
+                                      initialStudentToDeleteId: targetId,
+                                      highlightId: targetId,
+                                      highlightType: msg.action?.data?.itemType,
+                                      itemId: targetId,
+                                      searchQuery: msg.action?.data?.searchQuery || msg.action?.data?.studentName,
+                                      subTab: msg.action?.data?.subTab,
+                                    })
+                                  }
+                                  style={{
+                                    backgroundColor: accentColor,
+                                    borderColor: accentColor,
+                                    borderBottomColor: accentShadow,
+                                    color: accentText,
+                                  }}
+                                  className="w-full py-2.5 px-3 rounded-xl border-2 border-b-4 font-black text-xs flex items-center justify-center gap-2 hover:brightness-105 active:translate-y-[1px] transition-all cursor-pointer"
+                                >
+                                  <ExternalLink className="w-4 h-4" />
+                                  <span>الانتقال لموضع العنصر الآن</span>
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })()}
 
                         {/* ---------------------------------------------------- */}
                         {/* 3.2 Exact Student Points & Leaderboard Card         */}
@@ -4772,7 +3831,7 @@ export const QuranAIAssistant: React.FC<QuranAIAssistantProps> = ({
                             >
                               <span className="text-[11px] font-black block" style={{ color: accentInk }}>إجمالي النقاط المعتمد الفعلي</span>
                               <div className="text-3xl sm:text-4xl font-black font-mono tracking-tight" style={{ color: accentColor }}>
-                                {msg.action.data?.points ?? 0} <span className="text-base font-sans font-bold" style={{ color: subtextColor }}>نقطة</span>
+                                {roundMax2(Number(msg.action.data?.points ?? 0))} <span className="text-base font-sans font-bold" style={{ color: subtextColor }}>نقطة</span>
                               </div>
                               <p className="text-[10px] font-bold" style={{ color: subtextColor }}>
                                 مطابق تماماً لما هو ظاهر في لوحة الشرف والصدارة
@@ -4782,51 +3841,49 @@ export const QuranAIAssistant: React.FC<QuranAIAssistantProps> = ({
                             {/* Breakdown Grid */}
                             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center text-[11px]">
                               <div className="p-2 rounded-xl border" style={{ backgroundColor: cardColor, borderColor: borderColor }}>
-                                <span className="font-black text-sm font-mono block" style={{ color: accentInk }}>+{msg.action.data?.examPoints ?? 0}</span>
+                                <span className="font-black text-sm font-mono block" style={{ color: accentInk }}>+{roundMax2(Number(msg.action.data?.examPoints ?? 0))}</span>
                                 <span className="text-[10px] font-bold" style={{ color: subtextColor }}>نقاط الاختبارات</span>
                               </div>
                               <div className="p-2 rounded-xl border" style={{ backgroundColor: cardColor, borderColor: borderColor }}>
-                                <span className="text-sky-700 font-black text-sm font-mono block">+{msg.action.data?.evalPoints ?? 0}</span>
+                                <span className="text-sky-700 font-black text-sm font-mono block">+{roundMax2(Number(msg.action.data?.evalPoints ?? 0))}</span>
                                 <span className="text-[10px] font-bold" style={{ color: subtextColor }}>التسميع والمعايير</span>
                               </div>
                               <div className="p-2 rounded-xl border" style={{ backgroundColor: cardColor, borderColor: borderColor }}>
-                                <span className="text-teal-700 font-black text-sm font-mono block">+{msg.action.data?.listeningPoints ?? 0}</span>
+                                <span className="text-teal-700 font-black text-sm font-mono block">+{roundMax2(Number(msg.action.data?.listeningPoints ?? 0))}</span>
                                 <span className="text-[10px] font-bold" style={{ color: subtextColor }}>جلسات الاستماع</span>
                               </div>
                               <div className="p-2 rounded-xl border" style={{ backgroundColor: cardColor, borderColor: borderColor }}>
                                 <span className={`font-black text-sm font-mono block ${(msg.action.data?.attendancePoints ?? 0) >= 0 ? 'text-emerald-700' : 'text-red-600'}`}>
-                                  {(msg.action.data?.attendancePoints ?? 0) >= 0 ? `+${msg.action.data?.attendancePoints ?? 0}` : msg.action.data?.attendancePoints}
+                                  {roundMax2(Number(msg.action.data?.attendancePoints ?? 0)) >= 0
+                                    ? `+${roundMax2(Number(msg.action.data?.attendancePoints ?? 0))}`
+                                    : roundMax2(Number(msg.action.data?.attendancePoints ?? 0))}
                                 </span>
                                 <span className="text-[10px] font-bold" style={{ color: subtextColor }}>حضور وانضباط</span>
                               </div>
                             </div>
 
-                            <button
-                              type="button"
-                              onClick={() => {
-                                if (onNavigateTab) {
-                                  onNavigateTab('leaderboard', {
-                                    studentId: msg.action.data?.studentId,
-                                    searchQuery: msg.action.data?.studentName,
-                                    highlightId: msg.action.data?.studentId
-                                  });
+                            {isTabAllowedForRole('leaderboard') && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleSafeNavigateTab('leaderboard', {
+                                    studentId: msg.action?.data?.studentId,
+                                    searchQuery: msg.action?.data?.studentName,
+                                    highlightId: msg.action?.data?.studentId,
+                                  })
                                 }
-                                setIsOpen(false);
-                                setTimeout(() => {
-                                  triggerComplexThemePulse(msg.action.data?.studentId);
-                                }, 120);
-                              }}
-                              style={{
-                                backgroundColor: accentColor,
-                                borderColor: accentColor,
-                                borderBottomColor: accentShadow,
-                                color: accentText,
-                              }}
-                              className="w-full py-2.5 px-3 rounded-xl border-2 border-b-4 font-black text-xs flex items-center justify-center gap-2 hover:brightness-105 active:translate-y-[1px] transition-all cursor-pointer"
-                            >
-                              <Award className="w-4 h-4" />
-                              <span>الانتقال إلى لوحة الشرف والصدارة وترتيب الطالب</span>
-                            </button>
+                                style={{
+                                  backgroundColor: accentColor,
+                                  borderColor: accentColor,
+                                  borderBottomColor: accentShadow,
+                                  color: accentText,
+                                }}
+                                className="w-full py-2.5 px-3 rounded-xl border-2 border-b-4 font-black text-xs flex items-center justify-center gap-2 hover:brightness-105 active:translate-y-[1px] transition-all cursor-pointer"
+                              >
+                                <Award className="w-4 h-4" />
+                                <span>الانتقال إلى لوحة الشرف والصدارة وترتيب الطالب</span>
+                              </button>
+                            )}
                           </div>
                         )}
 
@@ -4876,7 +3933,7 @@ export const QuranAIAssistant: React.FC<QuranAIAssistantProps> = ({
                               >
                                 <span className="text-[10px] font-black block" style={{ color: accentInk }}>إجمالي ما سمّعه طوال مسيرته</span>
                                 <div className="text-2xl sm:text-3xl font-black font-mono" style={{ color: accentColor }}>
-                                  {msg.action.data?.lifetimeTotalFaces ?? 0}
+                                  {roundMax2(Number(msg.action.data?.lifetimeTotalFaces ?? 0))}
                                 </div>
                                 <span className="text-[10px] font-bold block" style={{ color: subtextColor }}>وجهاً معتمداً</span>
                               </div>
@@ -4887,12 +3944,12 @@ export const QuranAIAssistant: React.FC<QuranAIAssistantProps> = ({
                               >
                                 <div>
                                   <span className="text-[10px] text-emerald-700 font-black block">حفظ جديد</span>
-                                  <div className="text-lg font-black font-mono" style={{ color: textColor }}>{msg.action.data?.lifetimeNewFaces ?? 0}</div>
+                                  <div className="text-lg font-black font-mono" style={{ color: textColor }}>{roundMax2(Number(msg.action.data?.lifetimeNewFaces ?? 0))}</div>
                                   <span className="text-[9px] font-bold" style={{ color: subtextColor }}>وجه</span>
                                 </div>
                                 <div>
                                   <span className="text-[10px] text-sky-700 font-black block">مراجعة وتثبيت</span>
-                                  <div className="text-lg font-black font-mono" style={{ color: textColor }}>{msg.action.data?.lifetimeReviewFaces ?? 0}</div>
+                                  <div className="text-lg font-black font-mono" style={{ color: textColor }}>{roundMax2(Number(msg.action.data?.lifetimeReviewFaces ?? 0))}</div>
                                   <span className="text-[9px] font-bold" style={{ color: subtextColor }}>وجه</span>
                                 </div>
                                 <div>
@@ -4916,13 +3973,13 @@ export const QuranAIAssistant: React.FC<QuranAIAssistantProps> = ({
                                       أعلى شهر سمّع فيه طوال مسيرته: {msg.action.data.bestMonth.monthName}
                                     </span>
                                     <span className="text-[10px] font-bold" style={{ color: subtextColor }}>
-                                      حفظ جديد: {msg.action.data.bestMonth.newFaces} وجه • مراجعة: {msg.action.data.bestMonth.reviewFaces} وجه ({msg.action.data.bestMonth.count} جلسة)
+                                      حفظ جديد: {roundMax2(Number(msg.action.data.bestMonth.newFaces ?? 0))} وجه • مراجعة: {roundMax2(Number(msg.action.data.bestMonth.reviewFaces ?? 0))} وجه ({msg.action.data.bestMonth.count} جلسة)
                                     </span>
                                   </div>
                                 </div>
                                 <div className="text-right shrink-0">
                                   <span className="text-base font-black font-mono" style={{ color: accentColor }}>
-                                    {msg.action.data.bestMonth.totalFaces}
+                                    {roundMax2(Number(msg.action.data.bestMonth.totalFaces ?? 0))}
                                   </span>
                                   <span className="text-[10px] font-bold block" style={{ color: accentInk }}>وجه</span>
                                 </div>
@@ -4942,14 +3999,14 @@ export const QuranAIAssistant: React.FC<QuranAIAssistantProps> = ({
                                   </span>
                                   {msg.action.data?.queriedDateDetails && (
                                     <span className="text-[10px] px-2 py-0.5 rounded-full bg-sky-50 text-sky-700 font-black border border-sky-200">
-                                      {msg.action.data.queriedDateDetails.dayTotal} وجه مسمع
+                                      {roundMax2(Number(msg.action.data.queriedDateDetails.dayTotal ?? 0))} وجه مسمع
                                     </span>
                                   )}
                                 </div>
                                 {msg.action.data?.queriedDateDetails ? (
                                   <div className="text-[11px] space-y-1 font-medium" style={{ color: textColor }}>
-                                    <p>• <strong>الحفظ الجديد:</strong> {msg.action.data.queriedDateDetails.newAchieved} ({msg.action.data.queriedDateDetails.dayNewFaces} وجه)</p>
-                                    <p>• <strong>المراجعة والتثبيت:</strong> {msg.action.data.queriedDateDetails.reviewAchieved} ({msg.action.data.queriedDateDetails.dayReviewFaces} وجه)</p>
+                                    <p>• <strong>الحفظ الجديد:</strong> {msg.action.data.queriedDateDetails.newAchieved} ({roundMax2(Number(msg.action.data.queriedDateDetails.dayNewFaces ?? 0))} وجه)</p>
+                                    <p>• <strong>المراجعة والتثبيت:</strong> {msg.action.data.queriedDateDetails.reviewAchieved} ({roundMax2(Number(msg.action.data.queriedDateDetails.dayReviewFaces ?? 0))} وجه)</p>
                                     {msg.action.data.queriedDateDetails.teacherNotes && (
                                       <p style={{ color: subtextColor }}><strong>ملاحظات المعلم:</strong> {msg.action.data.queriedDateDetails.teacherNotes}</p>
                                     )}
@@ -4962,374 +4019,102 @@ export const QuranAIAssistant: React.FC<QuranAIAssistantProps> = ({
                               </div>
                             )}
 
-                            <button
-                              type="button"
-                              onClick={() => {
-                                if (onNavigateTab) {
-                                  onNavigateTab('evaluation', {
-                                    studentId: msg.action.data?.studentId,
-                                    searchQuery: msg.action.data?.studentName
-                                  });
+                            {isTabAllowedForRole('evaluation') && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleSafeNavigateTab('evaluation', {
+                                    studentId: msg.action?.data?.studentId,
+                                    searchQuery: msg.action?.data?.studentName,
+                                    highlightId: msg.action?.data?.studentId,
+                                  })
                                 }
-                                setIsOpen(false);
-                              }}
-                              style={{
-                                backgroundColor: accentColor,
-                                borderColor: accentColor,
-                                borderBottomColor: accentShadow,
-                                color: accentText,
-                              }}
-                              className="w-full py-2.5 px-3 rounded-xl border-2 border-b-4 font-black text-xs flex items-center justify-center gap-2 hover:brightness-105 active:translate-y-[1px] transition-all cursor-pointer"
-                            >
-                              <BookOpen className="w-4 h-4" />
-                              <span>الانتقال لبطاقة تقييم وتسميع الطالب الآن</span>
-                            </button>
+                                style={{
+                                  backgroundColor: accentColor,
+                                  borderColor: accentColor,
+                                  borderBottomColor: accentShadow,
+                                  color: accentText,
+                                }}
+                                className="w-full py-2.5 px-3 rounded-xl border-2 border-b-4 font-black text-xs flex items-center justify-center gap-2 hover:brightness-105 active:translate-y-[1px] transition-all cursor-pointer"
+                              >
+                                <BookOpen className="w-4 h-4" />
+                                <span>الانتقال لبطاقة تقييم وتسميع الطالب الآن</span>
+                              </button>
+                            )}
                           </div>
                         )}
 
                         {/* ---------------------------------------------------- */}
                         {/* 4. Add Halaqah Card                                  */}
                         {/* ---------------------------------------------------- */}
-                        {msg.action?.type === 'CONFIRM_ADD_HALAQAH' && (
-                          <div
-                            style={{
-                              backgroundColor: inputBgColor,
-                              borderColor: borderColor,
-                              borderBottomColor: cardShadow,
-                              color: textColor,
-                            }}
-                            className="mt-3 p-3.5 rounded-2xl border-2 border-b-4 text-xs space-y-2.5"
-                          >
-                            <div className="flex items-center gap-1.5 font-black border-b pb-1.5" style={{ borderColor: borderColor, color: accentInk }}>
-                              <FolderPlus className="w-4 h-4" style={{ color: accentColor }} />
-                              <span>إنشاء حلقة / مجموعة قرآنية جديدة</span>
-                            </div>
-                            <p className="text-[12px] font-bold" style={{ color: textColor }}>
-                              الاسم المقترح: <strong style={{ color: accentInk }}>{msg.action.data?.suggestedName}</strong>
-                            </p>
-                            <div className="flex gap-2 pt-1">
-                              <button
-                                disabled={actionInProgress === 'add_halaqah'}
-                                onClick={() =>
-                                  handleExecuteAddHalaqah(msg.action?.data?.suggestedName || 'حلقة جديدة')
-                                }
-                                style={{ backgroundColor: accentColor, borderColor: accentColor, borderBottomColor: accentShadow, color: accentText }}
-                                className="flex-1 py-2 rounded-xl border-2 border-b-4 font-black text-xs flex items-center justify-center gap-1 cursor-pointer transition-all active:translate-y-[1px]"
-                              >
-                                <Check className="w-3.5 h-3.5" />
-                                <span>اعتماد وإنشاء الحلقة الآن</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setMessages(prev => [
-                                    ...prev,
-                                    {
-                                      id: `ai_cancel_${Date.now()}`,
-                                      sender: 'assistant',
-                                      text: 'تم إلغاء إنشاء الحلقة بناءً على رغبتكم.',
-                                      timestamp: new Date().toLocaleTimeString('ar-SA', { hour: '2-digit', minute: '2-digit' }),
-                                    },
-                                  ]);
-                                }}
-                                style={{ backgroundColor: cardColor, borderColor: borderColor, color: textColor }}
-                                className="px-3 py-2 border-2 rounded-xl font-black text-xs transition-colors cursor-pointer"
-                              >
-                                إلغاء
-                              </button>
-                            </div>
-                          </div>
-                        )}
-
-                        {/* ---------------------------------------------------- */}
-                        {/* 4.9 Delete Teacher Confirmation Card                 */}
-                        {/* ---------------------------------------------------- */}
-                        {msg.action?.type === 'CONFIRM_DELETE_TEACHER' && (
-                          <div className="mt-3 p-3.5 rounded-2xl bg-red-50 border-2 border-red-200 border-b-4 border-b-red-300 text-xs text-red-950 space-y-2.5">
-                            <div className="flex items-center gap-1.5 font-black text-red-700 border-b border-red-200 pb-1.5">
-                              <AlertTriangle className="w-4 h-4 text-red-600" />
-                              <span>تأكيد طلب حذف حساب المعلم</span>
-                            </div>
-                            <p className="text-[12px] font-bold leading-relaxed text-red-950">
-                              هل تؤكد حذف حساب المعلم: <strong className="text-red-700 font-black">{msg.action.data?.teacherName}</strong>؟
-                            </p>
-                            <p className="text-[11px] text-red-700 font-bold">
-                              * سيتم حذف حساب المعلم من المنظومة، وستبقى بيانات الحلقات محفوظة بأمان.
-                            </p>
-                            <div className="flex gap-2 pt-1">
-                              <button
-                                disabled={actionInProgress === msg.action.data?.teacherId}
-                                onClick={() =>
-                                  handleExecuteDeleteTeacher(
-                                    msg.action?.data?.teacherId,
-                                    msg.action?.data?.teacherName
-                                  )
-                                }
-                                className="flex-1 py-2 bg-[#DC2626] hover:bg-[#B91C1C] border-b-4 border-[#991B1B] text-white rounded-xl font-black text-xs flex items-center justify-center gap-1 cursor-pointer transition-all active:translate-y-[1px] disabled:opacity-50"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                                <span>نعم، تأكيد حذف المعلم نهائياً</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setMessages(prev => [
-                                    ...prev,
-                                    {
-                                      id: `ai_cancel_${Date.now()}`,
-                                      sender: 'assistant',
-                                      text: 'تم إلغاء إجراء حذف المعلم بناءً على رغبتكم.',
-                                      timestamp: new Date().toLocaleTimeString('ar-SA', { hour: '2-digit', minute: '2-digit' }),
-                                    },
-                                  ]);
-                                }}
-                                style={{ backgroundColor: cardColor, borderColor: borderColor, color: textColor }}
-                                className="px-3 py-2 border-2 rounded-xl font-black text-xs transition-colors cursor-pointer"
-                              >
-                                إلغاء
-                              </button>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                if (onNavigateTab) {
-                                  onNavigateTab(isDeveloper ? 'accounts' : 'settings', {
-                                    teacherId: msg.action.data?.teacherId,
-                                    subTab: 'teachers',
-                                    highlightId: msg.action.data?.teacherId,
-                                    action: 'delete'
-                                  });
-                                }
-                                setIsOpen(false);
-                                setTimeout(() => {
-                                  triggerComplexThemePulse(msg.action.data?.teacherId);
-                                }, 120);
+                        {(msg.action?.type === 'CONFIRM_ADD_HALAQAH' ||
+                          msg.action?.type === 'CONFIRM_DELETE_TEACHER' ||
+                          msg.action?.type === 'CONFIRM_DELETE_HALAQAH' ||
+                          msg.action?.type === 'CONFIRM_TRANSFER_STUDENT' ||
+                          msg.action?.type === 'CONFIRM_RECORD_ATTENDANCE') && (() => {
+                          const actType = msg.action!.type;
+                          const targetTab =
+                            actType === 'CONFIRM_RECORD_ATTENDANCE'
+                              ? 'attendance'
+                              : actType === 'CONFIRM_TRANSFER_STUDENT'
+                              ? 'students'
+                              : actType === 'CONFIRM_DELETE_TEACHER'
+                              ? (isDeveloper ? 'accounts' : 'settings')
+                              : 'settings';
+                          const targetId =
+                            msg.action?.data?.studentId ||
+                            msg.action?.data?.teacherId ||
+                            msg.action?.data?.halaqahId;
+                          const tabLabel =
+                            targetTab === 'attendance'
+                              ? 'قسم التحضير والحضور'
+                              : targetTab === 'students'
+                              ? 'قسم شؤون الطلاب'
+                              : targetTab === 'accounts'
+                              ? 'قسم الحسابات'
+                              : 'قسم الإعدادات والحلقات';
+                          return (
+                            <div
+                              style={{
+                                backgroundColor: inputBgColor,
+                                borderColor: borderColor,
+                                borderBottomColor: cardShadow,
+                                color: textColor,
                               }}
-                              style={{ backgroundColor: accentColor, borderColor: accentColor, borderBottomColor: accentShadow, color: accentText }}
-                              className="w-full py-2 px-3 rounded-xl border-2 border-b-4 font-black text-[11px] flex items-center justify-center gap-1.5 transition-all cursor-pointer"
+                              className="mt-3 p-3.5 rounded-2xl border-2 border-b-4 text-xs space-y-2.5"
                             >
-                              <ExternalLink className="w-3.5 h-3.5" />
-                              <span>الانتقال لقسم إدارة المعلمين في الإعدادات</span>
-                            </button>
-                          </div>
-                        )}
-
-                        {/* ---------------------------------------------------- */}
-                        {/* 5. Delete Halaqah Confirmation Card                 */}
-                        {/* ---------------------------------------------------- */}
-                        {msg.action?.type === 'CONFIRM_DELETE_HALAQAH' && (
-                          <div className="mt-3 p-3.5 rounded-2xl bg-red-50 border-2 border-red-200 border-b-4 border-b-red-300 text-xs text-red-950 space-y-2.5">
-                            <div className="flex items-center gap-1.5 font-black text-red-700 border-b border-red-200 pb-1.5">
-                              <AlertTriangle className="w-4 h-4 text-red-600" />
-                              <span>تأكيد طلب حذف حلقة / مجموعة</span>
+                              <p className="text-[12px] font-bold leading-relaxed" style={{ color: textColor }}>
+                                المساعد الذكي مخصص للقراءة والاستعلام فقط دون تنفيذ تعديلات على قاعدة البيانات. لتنفيذ هذا الإجراء انتقل مباشرة:
+                              </p>
+                              {isTabAllowedForRole(targetTab) ? (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleSafeNavigateTab(targetTab, {
+                                      highlightId: targetId,
+                                      studentId: msg.action?.data?.studentId,
+                                      teacherId: msg.action?.data?.teacherId,
+                                      halaqahId: msg.action?.data?.halaqahId,
+                                      subTab: actType === 'CONFIRM_DELETE_TEACHER' ? 'teachers' : actType.includes('HALAQAH') ? 'halaqahs' : undefined,
+                                    })
+                                  }
+                                  style={{ backgroundColor: accentColor, borderColor: accentColor, borderBottomColor: accentShadow, color: accentText }}
+                                  className="w-full py-2.5 px-3 rounded-xl border-2 border-b-4 font-black text-xs flex items-center justify-center gap-1.5 cursor-pointer hover:brightness-105 active:translate-y-[1px] transition-all"
+                                >
+                                  <ExternalLink className="w-3.5 h-3.5" />
+                                  <span>الانتقال إلى {tabLabel}</span>
+                                </button>
+                              ) : (
+                                <div
+                                  style={{ backgroundColor: cardColor, borderColor: borderColor, color: subtextColor }}
+                                  className="p-2 rounded-xl border text-[11px] font-bold"
+                                >
+                                  هذا القسم غير متاح ضمن صلاحياتك الحالية.
+                                </div>
+                              )}
                             </div>
-                            <p className="text-[12px] font-bold text-red-950">
-                              هل تؤكد حذف الحلقة: <strong className="text-red-700 font-black">{msg.action.data?.halaqahName}</strong>؟
-                            </p>
-                            <div className="flex gap-2 pt-1">
-                              <button
-                                disabled={actionInProgress === msg.action.data?.halaqahId}
-                                onClick={() =>
-                                  handleExecuteDeleteHalaqah(
-                                    msg.action?.data?.halaqahId,
-                                    msg.action?.data?.halaqahName
-                                  )
-                                }
-                                className="flex-1 py-2 bg-[#DC2626] hover:bg-[#B91C1C] border-b-4 border-[#991B1B] text-white rounded-xl font-black text-xs flex items-center justify-center gap-1 cursor-pointer transition-all active:translate-y-[1px] disabled:opacity-50"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                                <span>نعم، احذف الحلقة نهائياً</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setMessages(prev => [
-                                    ...prev,
-                                    {
-                                      id: `ai_cancel_${Date.now()}`,
-                                      sender: 'assistant',
-                                      text: 'تم إلغاء إجراء حذف الحلقة بناءً على رغبتكم.',
-                                      timestamp: new Date().toLocaleTimeString('ar-SA', { hour: '2-digit', minute: '2-digit' }),
-                                    },
-                                  ]);
-                                }}
-                                style={{ backgroundColor: cardColor, borderColor: borderColor, color: textColor }}
-                                className="px-3 py-2 border-2 rounded-xl font-black text-xs transition-colors cursor-pointer"
-                              >
-                                إلغاء
-                              </button>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                if (onNavigateTab) {
-                                  onNavigateTab('settings', {
-                                    halaqahId: msg.action.data?.halaqahId,
-                                    subTab: 'halaqahs',
-                                    highlightId: msg.action.data?.halaqahId,
-                                    action: 'delete'
-                                  });
-                                }
-                                setIsOpen(false);
-                                setTimeout(() => {
-                                  triggerComplexThemePulse(msg.action.data?.halaqahId);
-                                }, 120);
-                              }}
-                              style={{ backgroundColor: accentColor, borderColor: accentColor, borderBottomColor: accentShadow, color: accentText }}
-                              className="w-full py-2 px-3 rounded-xl border-2 border-b-4 font-black text-[11px] flex items-center justify-center gap-1.5 transition-all cursor-pointer"
-                            >
-                              <ExternalLink className="w-3.5 h-3.5" />
-                              <span>الانتقال لقسم الحلقات في الإعدادات</span>
-                            </button>
-                          </div>
-                        )}
-
-                        {/* ---------------------------------------------------- */}
-                        {/* 5.1 Transfer Student Confirmation Card              */}
-                        {/* ---------------------------------------------------- */}
-                        {msg.action?.type === 'CONFIRM_TRANSFER_STUDENT' && (
-                          <div
-                            style={{
-                              backgroundColor: inputBgColor,
-                              borderColor: borderColor,
-                              borderBottomColor: cardShadow,
-                              color: textColor,
-                            }}
-                            className="mt-3 p-3.5 rounded-2xl border-2 border-b-4 text-xs space-y-2.5"
-                          >
-                            <div className="flex items-center gap-1.5 font-black border-b pb-1.5" style={{ borderColor: borderColor, color: accentInk }}>
-                              <Users className="w-4 h-4" style={{ color: accentColor }} />
-                              <span>تأكيد نقل طالب بين الحلقات</span>
-                            </div>
-                            {(() => {
-                              const availHalaqahs = isDeveloper && allHalaqahs && allHalaqahs.length > 0 ? allHalaqahs : effectiveHalaqahs;
-                              const chosenTargetId = transferTargetOverrides[msg.id] || msg.action?.data?.targetHalaqahId || availHalaqahs[0]?.id || '';
-                              const chosenTargetObj = availHalaqahs.find(h => h.id === chosenTargetId) || { id: chosenTargetId, name: msg.action?.data?.targetHalaqahName || 'الحلقة المختارة' };
-
-                              return (
-                                <>
-                                  <p className="text-[12px] font-bold leading-relaxed" style={{ color: textColor }}>
-                                    هل تؤكد نقل الطالب <strong style={{ color: accentInk }}>{msg.action.data?.studentName}</strong> من ({msg.action.data?.currentHalaqahName}) إلى:
-                                  </p>
-                                  <div
-                                    style={{ backgroundColor: cardColor, borderColor: borderColor }}
-                                    className="p-2.5 rounded-xl border space-y-1.5"
-                                  >
-                                    <label className="text-[11px] font-black block" style={{ color: accentInk }}>
-                                      الحلقة القرآنية المستهدفة (يمكنك اختيار أي حلقة أدناه):
-                                    </label>
-                                    <select
-                                      value={chosenTargetId}
-                                      onChange={e => setTransferTargetOverrides(prev => ({ ...prev, [msg.id]: e.target.value }))}
-                                      style={{ backgroundColor: inputBgColor, borderColor: borderColor, color: textColor }}
-                                      className="w-full border-2 rounded-xl px-2.5 py-1.5 text-xs font-black outline-none cursor-pointer"
-                                    >
-                                      {availHalaqahs.map(h => (
-                                        <option key={h.id} value={h.id}>
-                                          {h.name} {h.complexName ? `(${h.complexName})` : ''}
-                                        </option>
-                                      ))}
-                                    </select>
-                                  </div>
-                                  <div className="flex gap-2 pt-1">
-                                    <button
-                                      disabled={actionInProgress === msg.action.data?.studentId}
-                                      onClick={() =>
-                                        handleExecuteTransferStudent(
-                                          msg.action?.data?.studentId,
-                                          chosenTargetId,
-                                          chosenTargetObj.name,
-                                          msg.action?.data?.studentName
-                                        )
-                                      }
-                                      style={{ backgroundColor: accentColor, borderColor: accentColor, borderBottomColor: accentShadow, color: accentText }}
-                                      className="flex-1 py-2 rounded-xl border-2 border-b-4 font-black text-xs flex items-center justify-center gap-1 cursor-pointer transition-all active:translate-y-[1px] disabled:opacity-50"
-                                    >
-                                      <Check className="w-3.5 h-3.5" />
-                                      <span>تأكيد نقل الطالب الآن</span>
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        setMessages(prev => [
-                                          ...prev,
-                                          {
-                                            id: `ai_cancel_${Date.now()}`,
-                                            sender: 'assistant',
-                                            text: 'تم إلغاء نقل الطالب بناءً على رغبتكم.',
-                                            timestamp: new Date().toLocaleTimeString('ar-SA', { hour: '2-digit', minute: '2-digit' }),
-                                          },
-                                        ]);
-                                      }}
-                                      style={{ backgroundColor: cardColor, borderColor: borderColor, color: textColor }}
-                                      className="px-3 py-2 border-2 rounded-xl font-black text-xs transition-colors cursor-pointer"
-                                    >
-                                      إلغاء
-                                    </button>
-                                  </div>
-                                </>
-                              );
-                            })()}
-                          </div>
-                        )}
-
-                        {/* ---------------------------------------------------- */}
-                        {/* 5.2 Record Attendance Confirmation Card             */}
-                        {/* ---------------------------------------------------- */}
-                        {msg.action?.type === 'CONFIRM_RECORD_ATTENDANCE' && (
-                          <div
-                            style={{
-                              backgroundColor: inputBgColor,
-                              borderColor: borderColor,
-                              borderBottomColor: cardShadow,
-                              color: textColor,
-                            }}
-                            className="mt-3 p-3.5 rounded-2xl border-2 border-b-4 text-xs space-y-2.5"
-                          >
-                            <div className="flex items-center gap-1.5 font-black border-b pb-1.5" style={{ borderColor: borderColor, color: accentInk }}>
-                              <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                              <span>تأكيد رصد التحضير الفوري لطالب</span>
-                            </div>
-                            <p className="text-[12px] font-bold" style={{ color: textColor }}>
-                              هل تؤكد رصد حالة <strong className="font-mono" style={{ color: accentInk }}>({msg.action.data?.status})</strong> للطالب <strong className="font-black">{msg.action.data?.studentName}</strong> في {msg.action.data?.halaqahName}؟
-                            </p>
-                            <div className="flex gap-2 pt-1">
-                              <button
-                                disabled={actionInProgress === msg.action.data?.studentId}
-                                onClick={() =>
-                                  handleExecuteRecordAttendance(
-                                    msg.action?.data?.studentId,
-                                    msg.action?.data?.status || 'حاضر',
-                                    msg.action?.data?.studentName
-                                  )
-                                }
-                                style={{ backgroundColor: accentColor, borderColor: accentColor, borderBottomColor: accentShadow, color: accentText }}
-                                className="flex-1 py-2 rounded-xl border-2 border-b-4 font-black text-xs flex items-center justify-center gap-1 cursor-pointer transition-all active:translate-y-[1px] disabled:opacity-50"
-                              >
-                                <Check className="w-3.5 h-3.5" />
-                                <span>تأكيد رصد التحضير الآن</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setMessages(prev => [
-                                    ...prev,
-                                    {
-                                      id: `ai_cancel_${Date.now()}`,
-                                      sender: 'assistant',
-                                      text: 'تم إلغاء رصد التحضير بناءً على رغبتكم.',
-                                      timestamp: new Date().toLocaleTimeString('ar-SA', { hour: '2-digit', minute: '2-digit' }),
-                                    },
-                                  ]);
-                                }}
-                                style={{ backgroundColor: cardColor, borderColor: borderColor, color: textColor }}
-                                className="px-3 py-2 border-2 rounded-xl font-black text-xs transition-colors cursor-pointer"
-                              >
-                                إلغاء
-                              </button>
-                            </div>
-                          </div>
-                        )}
+                          );
+                        })()}
 
                         {/* ---------------------------------------------------- */}
                         {/* 6. Attendance WhatsApp Message Card                 */}
@@ -5923,7 +4708,7 @@ export const QuranAIAssistant: React.FC<QuranAIAssistantProps> = ({
                         {/* ---------------------------------------------------- */}
                         {/* 8. Generate Certificates With Live Preview & Export */}
                         {/* ---------------------------------------------------- */}
-                        {msg.action?.type === 'GENERATE_CERTIFICATES' && (
+                        {(msg.action?.type === 'GENERATE_CERTIFICATES' || msg.action?.type === 'CREATE_CERTIFICATE_TEMPLATE') && (
                           <div
                             style={{
                               backgroundColor: inputBgColor,
@@ -5931,348 +4716,22 @@ export const QuranAIAssistant: React.FC<QuranAIAssistantProps> = ({
                               borderBottomColor: cardShadow,
                               color: textColor,
                             }}
-                            className="mt-3 p-3.5 rounded-2xl border-2 border-b-4 text-xs space-y-3.5"
+                            className="mt-3 p-3.5 rounded-2xl border-2 border-b-4 text-xs space-y-2.5"
                           >
-                            <div className="flex items-center justify-between border-b pb-2" style={{ borderColor: borderColor }}>
-                              <span className="font-black flex items-center gap-1.5 text-sm" style={{ color: accentInk }}>
-                                <Award className="w-5 h-5" style={{ color: accentColor }} />
-                                <span>صنع وإصدار الشهادات التقديرية</span>
-                              </span>
-                              <span
-                                style={{ backgroundColor: accentSoft, borderColor: accentSoftBorder, color: accentInk }}
-                                className="text-[10px] px-2.5 py-0.5 rounded-xl font-black border"
-                              >
-                                {((certSelectedStudents[msg.id] || msg.action.data?.students || []).length)} طالب محدد
-                              </span>
-                            </div>
-
-                            {/* Candidate Students List With Add/Remove */}
-                            <div className="space-y-1.5">
-                              <div className="flex items-center justify-between">
-                                <label className="text-[11px] font-black" style={{ color: accentInk }}>الطلاب المستحقون للشهادة:</label>
-                                <button
-                                  type="button"
-                                  onClick={() => setAddingStudentsForCertMsgId(prev => (prev === msg.id ? null : msg.id))}
-                                  style={{ backgroundColor: cardColor, borderColor: borderColor, color: accentInk }}
-                                  className="text-[10px] font-black flex items-center gap-1 border-2 px-2.5 py-1 rounded-xl transition-colors cursor-pointer"
-                                >
-                                  <Plus className="w-3 h-3" style={{ color: accentColor }} />
-                                  <span>أضف المزيد من الطلاب</span>
-                                </button>
-                              </div>
-
-                              {/* Search & Add Students Picker */}
-                              {addingStudentsForCertMsgId === msg.id && (
-                                <div
-                                  style={{ backgroundColor: cardColor, borderColor: borderColor }}
-                                  className="p-2.5 rounded-xl border-2 space-y-2"
-                                >
-                                  <input
-                                    type="text"
-                                    value={studentPickerSearch}
-                                    onChange={e => setStudentPickerSearch(e.target.value)}
-                                    placeholder="ابحث عن اسم طالب لإضافته للشهادات..."
-                                    style={{ backgroundColor: inputBgColor, borderColor: borderColor, color: textColor }}
-                                    className="w-full border-2 rounded-xl px-2.5 py-1.5 text-xs font-bold outline-none focus:border-[var(--omran-accent)]"
-                                  />
-                                  <div className="max-h-28 overflow-y-auto space-y-1">
-                                    {scopedStudents
-                                      .filter(s => {
-                                        const currentIds = (certSelectedStudents[msg.id] || msg.action.data?.students || []).map((x: any) => x.id);
-                                        if (currentIds.includes(s.id)) return false;
-                                        if (!studentPickerSearch.trim()) return true;
-                                        return s.name.toLowerCase().includes(studentPickerSearch.toLowerCase().trim());
-                                      })
-                                      .slice(0, 10)
-                                      .map(s => (
-                                        <div
-                                          key={s.id}
-                                          onClick={() => {
-                                            const current = certSelectedStudents[msg.id] || msg.action.data?.students || [];
-                                            setCertSelectedStudents(prev => ({
-                                              ...prev,
-                                              [msg.id]: [...current, s],
-                                            }));
-                                            showToast(`تمت إضافة الطالب ${s.name} للشهادات ✓`);
-                                          }}
-                                          style={{ backgroundColor: inputBgColor, borderColor: borderColor, color: textColor }}
-                                          className="p-2 rounded-xl border flex items-center justify-between text-[11px] cursor-pointer hover:brightness-95 transition-all"
-                                        >
-                                          <span className="font-black">{s.name}</span>
-                                          <span className="text-[10px] font-bold" style={{ color: accentColor }}>{s.halaqahName || 'الحلقة'} • {s.totalPoints || 0} نقطة +</span>
-                                        </div>
-                                      ))}
-                                  </div>
-                                </div>
-                              )}
-
-                              {/* Selected Student Chips */}
-                              <div className="flex flex-wrap gap-1.5">
-                                {(certSelectedStudents[msg.id] || msg.action.data?.students || []).map((s: any, idx: number) => (
-                                  <span
-                                    key={s.id || idx}
-                                    style={{ backgroundColor: cardColor, borderColor: borderColor, color: textColor }}
-                                    className="px-2.5 py-1 rounded-xl border-2 text-[11px] flex items-center gap-1.5 font-black"
-                                  >
-                                    <span>{s.name}</span>
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        const current = certSelectedStudents[msg.id] || msg.action.data?.students || [];
-                                        setCertSelectedStudents(prev => ({
-                                          ...prev,
-                                          [msg.id]: current.filter((x: any) => x.id !== s.id),
-                                        }));
-                                      }}
-                                      className="text-[#DC2626] hover:opacity-75 cursor-pointer font-black"
-                                      title="حذف الطالب من هذه الشهادة"
-                                    >
-                                      ✕
-                                    </button>
-                                  </span>
-                                ))}
-                              </div>
-                            </div>
-
-                            {/* Certificate Customization: Title, Occasion, and Template */}
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
-                              <div>
-                                <label className="block text-[11px] font-black mb-1" style={{ color: accentInk }}>عنوان الشهادة:</label>
-                                <input
-                                  type="text"
-                                  value={certOccasionSelection[msg.id] !== undefined ? certOccasionSelection[msg.id] : (msg.action.data?.certificateTitle || 'شكر وتقدير')}
-                                  onChange={e => setCertOccasionSelection(prev => ({ ...prev, [msg.id]: e.target.value }))}
-                                  style={{ backgroundColor: cardColor, borderColor: borderColor, color: textColor }}
-                                  className="w-full border-2 rounded-xl px-2.5 py-1.5 text-xs font-bold outline-none focus:border-[var(--omran-accent)]"
-                                />
-                              </div>
-                              <div>
-                                <label className="block text-[11px] font-black mb-1" style={{ color: accentInk }}>اختر قالب الشهادة:</label>
-                                <select
-                                  value={certTemplateSelection[msg.id] || msg.action.data?.templateId || 'platform_emerald_royal'}
-                                  onChange={e => setCertTemplateSelection(prev => ({ ...prev, [msg.id]: e.target.value }))}
-                                  style={{ backgroundColor: cardColor, borderColor: borderColor, color: textColor }}
-                                  className="w-full border-2 rounded-xl px-2.5 py-1.5 text-xs font-bold outline-none cursor-pointer focus:border-[var(--omran-accent)]"
-                                >
-                                  <optgroup label="قوالب المنصة المعتمدة">
-                                    <option value="platform_emerald_royal">👑 القالب الملكي الزمردي</option>
-                                    <option value="platform_golden_honor">🎖️ وسام الشرف الذهبي</option>
-                                    <option value="platform_islamic_classic">🕌 الزخرفة الإسلامية الكلاسيكية</option>
-                                    <option value="platform_blue_modern">💎 الأزرق القرآني الحديث</option>
-                                  </optgroup>
-                                  {(activeComplex?.customCertificateTemplates && activeComplex.customCertificateTemplates.length > 0) && (
-                                    <optgroup label="قوالب المجمع المخصصة">
-                                      {activeComplex.customCertificateTemplates.map(tpl => (
-                                        <option key={tpl.id} value={tpl.id}>
-                                          ✨ {tpl.name} {tpl.isPlatformAiTemplate ? '(قالب المنصة للمجمع)' : ''}
-                                        </option>
-                                      ))}
-                                    </optgroup>
-                                  )}
-                                </select>
-                              </div>
-                            </div>
-
-                            {/* Occasion / Praise Text */}
-                            <div>
-                              <label className="block text-[11px] font-black mb-1" style={{ color: accentInk }}>نص التكريم والثناء:</label>
-                              <textarea
-                                rows={2}
-                                value={certOccasionCustomText[msg.id] !== undefined ? certOccasionCustomText[msg.id] : (msg.action.data?.occasionText || 'تقديراً لجهوده المباركة وتفوقه في حفظ وتلاوة كتاب الله الكريم وسلوكه المتميز في الحلقة القرآنية')}
-                                onChange={e => setCertOccasionCustomText(prev => ({ ...prev, [msg.id]: e.target.value }))}
-                                style={{ backgroundColor: cardColor, borderColor: borderColor, color: textColor }}
-                                className="w-full border-2 rounded-xl p-2 text-xs font-bold outline-none focus:border-[var(--omran-accent)]"
-                              />
-                            </div>
-
-                            {/* Live Interactive Preview Box */}
-                            <div
-                              style={{ backgroundColor: cardColor, borderColor: borderColor }}
-                              className="p-3 rounded-2xl border-2 space-y-2"
-                            >
-                              <div className="flex items-center justify-between text-[11px] font-black" style={{ color: accentInk }}>
-                                <span className="flex items-center gap-1">
-                                  <Eye className="w-3.5 h-3.5" style={{ color: accentColor }} />
-                                  <span>معاينة حية للشهادة الصادرة</span>
-                                </span>
-                                <span className="text-[10px]" style={{ color: subtextColor }}>
-                                  الطالب الأول: {((certSelectedStudents[msg.id] || msg.action.data?.students || [])[0]?.name || 'محمد أحمد القرشي')}
-                                </span>
-                              </div>
-
-                              <div
-                                style={{
-                                  backgroundColor: accentSoft,
-                                  borderColor: accentColor,
-                                  color: textColor,
-                                }}
-                                className="p-4 rounded-xl border-2 text-center space-y-1.5"
-                              >
-                                <div className="text-[10px] font-black" style={{ color: accentInk }}>{activeComplex?.name || 'مجمع حلقات القرآن الكريم'}</div>
-                                <div className="text-base font-black" style={{ color: accentColor }}>
-                                  {certOccasionSelection[msg.id] !== undefined ? certOccasionSelection[msg.id] : (msg.action.data?.certificateTitle || 'شكر وتقدير')}
-                                </div>
-                                <div className="text-[11px] font-bold" style={{ color: subtextColor }}>تُمنح هذه الشهادة للطالب المبارك:</div>
-                                <div
-                                  style={{ backgroundColor: cardColor, borderColor: accentSoftBorder, color: textColor }}
-                                  className="text-base font-black py-1 px-3 rounded-xl inline-block border-2"
-                                >
-                                  {((certSelectedStudents[msg.id] || msg.action.data?.students || [])[0]?.name || 'اسم الطالب المكرّم')}
-                                </div>
-                                <div className="text-[10px] font-bold max-w-sm mx-auto line-clamp-2" style={{ color: subtextColor }}>
-                                  {certOccasionCustomText[msg.id] !== undefined ? certOccasionCustomText[msg.id] : (msg.action.data?.occasionText || 'تقديراً لجهوده المباركة وتفوقه في حفظ وتلاوة كتاب الله الكريم')}
-                                </div>
-                              </div>
-                            </div>
-
-                            {/* Action Buttons: Separate PDFs vs Merged PDF */}
-                            <div className="flex flex-col sm:flex-row gap-2 pt-1">
+                            <p className="text-[12px] font-bold leading-relaxed" style={{ color: textColor }}>
+                              يمكنك إصدار الشهادات وتصميم قوالب التكريم مباشرة من قسم الشهادات وفق صلاحياتك:
+                            </p>
+                            {isTabAllowedForRole('certificates') && (
                               <button
                                 type="button"
-                                disabled={isExportingCertificates}
-                                onClick={() => {
-                                  const list = certSelectedStudents[msg.id] || msg.action.data?.students || [];
-                                  const title = certOccasionSelection[msg.id] !== undefined ? certOccasionSelection[msg.id] : (msg.action.data?.certificateTitle || 'شكر وتقدير');
-                                  const text = certOccasionCustomText[msg.id] !== undefined ? certOccasionCustomText[msg.id] : (msg.action.data?.occasionText || 'تقديراً لجهوده المباركة وتفوقه في حفظ وتلاوة كتاب الله الكريم');
-                                  const tpl = certTemplateSelection[msg.id] || msg.action.data?.templateId || 'platform_emerald_royal';
-                                  handlePrintSeparateCertificates(msg.id, list, title, text, tpl);
-                                }}
+                                onClick={() => handleSafeNavigateTab('certificates')}
                                 style={{ backgroundColor: accentColor, borderColor: accentColor, borderBottomColor: accentShadow, color: accentText }}
-                                className="flex-1 py-2 px-3 rounded-xl border-2 border-b-4 font-black text-xs flex items-center justify-center gap-1.5 cursor-pointer hover:brightness-105 active:translate-y-[1px] transition-all disabled:opacity-50"
+                                className="w-full py-2.5 px-3 rounded-xl border-2 border-b-4 font-black text-xs flex items-center justify-center gap-1.5 cursor-pointer hover:brightness-105 active:translate-y-[1px] transition-all"
                               >
-                                <Download className="w-3.5 h-3.5" />
-                                <span>طباعة ملفات منفصلة (PDF لكل طالب)</span>
+                                <Award className="w-4 h-4" />
+                                <span>الانتقال إلى قسم الشهادات والتكريم</span>
                               </button>
-
-                              <button
-                                type="button"
-                                disabled={isExportingCertificates}
-                                onClick={() => {
-                                  const list = certSelectedStudents[msg.id] || msg.action.data?.students || [];
-                                  const title = certOccasionSelection[msg.id] !== undefined ? certOccasionSelection[msg.id] : (msg.action.data?.certificateTitle || 'شكر وتقدير');
-                                  const text = certOccasionCustomText[msg.id] !== undefined ? certOccasionCustomText[msg.id] : (msg.action.data?.occasionText || 'تقديراً لجهوده المباركة وتفوقه في حفظ وتلاوة كتاب الله الكريم');
-                                  const tpl = certTemplateSelection[msg.id] || msg.action.data?.templateId || 'platform_emerald_royal';
-                                  handlePrintMergedCertificates(msg.id, list, title, text, tpl);
-                                }}
-                                className="flex-1 py-2 px-3 rounded-xl bg-[#16A34A] hover:bg-[#15803D] border-2 border-[#16A34A] border-b-4 border-b-[#166534] text-white font-black text-xs flex items-center justify-center gap-1.5 cursor-pointer active:translate-y-[1px] transition-all disabled:opacity-50"
-                              >
-                                <Printer className="w-3.5 h-3.5" />
-                                <span>طباعة مجمعة في ملف واحد</span>
-                              </button>
-                            </div>
-                          </div>
-                        )}
-
-                        {/* ---------------------------------------------------- */}
-                        {/* 9. Create Custom Certificate Template For Complex    */}
-                        {/* ---------------------------------------------------- */}
-                        {msg.action?.type === 'CREATE_CERTIFICATE_TEMPLATE' && (
-                          <div
-                            style={{
-                              backgroundColor: inputBgColor,
-                              borderColor: borderColor,
-                              borderBottomColor: cardShadow,
-                              color: textColor,
-                            }}
-                            className="mt-3 p-3.5 rounded-2xl border-2 border-b-4 text-xs space-y-3.5"
-                          >
-                            <div className="flex items-center justify-between border-b pb-2" style={{ borderColor: borderColor }}>
-                              <span className="font-black flex items-center gap-1.5 text-sm" style={{ color: accentInk }}>
-                                <Palette className="w-5 h-5" style={{ color: accentColor }} />
-                                <span>{msg.action.title || 'تصميم واعتماد قالب شهادة جديد'}</span>
-                              </span>
-                              <span
-                                style={{ backgroundColor: accentSoft, borderColor: accentSoftBorder, color: accentInk }}
-                                className="text-[10px] px-2.5 py-0.5 rounded-xl font-black border"
-                              >
-                                مخصص للمجمع
-                              </span>
-                            </div>
-
-                            <div className="space-y-2">
-                              <div>
-                                <label className="block text-[11px] font-black mb-1" style={{ color: accentInk }}>اسم القالب:</label>
-                                <input
-                                  type="text"
-                                  defaultValue={msg.action.data?.name || 'قالب شكر وتقدير القرآني'}
-                                  id={`tpl_name_${msg.id}`}
-                                  style={{ backgroundColor: cardColor, borderColor: borderColor, color: textColor }}
-                                  className="w-full border-2 rounded-xl px-2.5 py-1.5 text-xs font-bold outline-none focus:border-[var(--omran-accent)]"
-                                />
-                              </div>
-
-                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                                <div>
-                                  <label className="block text-[11px] font-black mb-1" style={{ color: accentInk }}>عنوان الشهادة العلوي:</label>
-                                  <input
-                                    type="text"
-                                    defaultValue={msg.action.data?.title || 'شكر وتقدير'}
-                                    id={`tpl_title_${msg.id}`}
-                                    style={{ backgroundColor: cardColor, borderColor: borderColor, color: textColor }}
-                                    className="w-full border-2 rounded-xl px-2.5 py-1.5 text-xs font-bold outline-none focus:border-[var(--omran-accent)]"
-                                  />
-                                </div>
-                                <div>
-                                  <label className="block text-[11px] font-black mb-1" style={{ color: accentInk }}>النمط الجمالي:</label>
-                                  <select
-                                    defaultValue={msg.action.data?.bgStyle || 'royal_emerald'}
-                                    id={`tpl_bg_${msg.id}`}
-                                    style={{ backgroundColor: cardColor, borderColor: borderColor, color: textColor }}
-                                    className="w-full border-2 rounded-xl px-2.5 py-1.5 text-xs font-bold outline-none cursor-pointer focus:border-[var(--omran-accent)]"
-                                  >
-                                    <option value="royal_emerald">👑 النمط الملكي الزمردي</option>
-                                    <option value="golden_honor">🎖️ وسام الشرف الذهبي</option>
-                                    <option value="islamic_classic">🕌 الزخرفة الإسلامية الكلاسيكية</option>
-                                    <option value="blue_modern">💎 الأزرق القرآني الحديث</option>
-                                  </select>
-                                </div>
-                              </div>
-
-                              <div>
-                                <label className="block text-[11px] font-black mb-1" style={{ color: accentInk }}>نص المناسبة والثناء:</label>
-                                <textarea
-                                  rows={2}
-                                  defaultValue={msg.action.data?.occasionText || 'شهادة شكر وتقدير وثناء عاطر على التميز والمواظبة في حفظ كتاب الله الكريم'}
-                                  id={`tpl_text_${msg.id}`}
-                                  style={{ backgroundColor: cardColor, borderColor: borderColor, color: textColor }}
-                                  className="w-full border-2 rounded-xl p-2 text-xs font-bold outline-none focus:border-[var(--omran-accent)]"
-                                />
-                              </div>
-                            </div>
-
-                            {/* Notice: Exempt from 5 Quota */}
-                            <div
-                              style={{ backgroundColor: accentSoft, borderColor: accentSoftBorder, color: accentInk }}
-                              className="p-2.5 rounded-xl border text-[11px] font-bold flex items-start gap-2"
-                            >
-                              <Sparkles className="w-4 h-4 shrink-0 mt-0.5" style={{ color: accentColor }} />
-                              <span>
-                                هذا القالب محفوظ حصرياً لمجمعكم، ومصنف كـ <strong>قالب منصة مخصص</strong> بحيث لا يُحتسب ضمن حد الـ 5 نماذج المرفوعة ويبقى دائماً في قسم الشهادات.
-                              </span>
-                            </div>
-
-                            {/* Save Button */}
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const nameInput = (document.getElementById(`tpl_name_${msg.id}`) as HTMLInputElement)?.value;
-                                const titleInput = (document.getElementById(`tpl_title_${msg.id}`) as HTMLInputElement)?.value;
-                                const textInput = (document.getElementById(`tpl_text_${msg.id}`) as HTMLTextAreaElement)?.value;
-                                const bgSelect = (document.getElementById(`tpl_bg_${msg.id}`) as HTMLSelectElement)?.value as any;
-                                handleSaveCustomAiTemplate(
-                                  msg.id,
-                                  nameInput || 'قالب شكر وتقدير',
-                                  titleInput || 'شكر وتقدير',
-                                  textInput || 'شهادة شكر وتقدير',
-                                  bgSelect || 'royal_emerald'
-                                );
-                              }}
-                              style={{ backgroundColor: accentColor, borderColor: accentColor, borderBottomColor: accentShadow, color: accentText }}
-                              className="w-full py-2.5 rounded-xl border-2 border-b-4 font-black text-xs flex items-center justify-center gap-1.5 cursor-pointer hover:brightness-105 active:translate-y-[1px] transition-all"
-                            >
-                              <BookmarkCheck className="w-4 h-4" />
-                              <span>حفظ واعتماد القالب في مجمعنا الآن</span>
-                            </button>
+                            )}
                           </div>
                         )}
 
@@ -6409,139 +4868,23 @@ export const QuranAIAssistant: React.FC<QuranAIAssistantProps> = ({
                               </div>
                             </div>
 
-                            {/* Section 4: Quick Edit Evaluation Modal / Button */}
+                            {/* Section 4: Read-Only Direct Navigation to Evaluation */}
                             <div>
-                              {editingEvalStudent?.id === msg.action.data?.student?.id ? (
-                                <div
-                                  style={{ backgroundColor: cardColor, borderColor: accentColor }}
-                                  className="p-3 rounded-xl border-2 space-y-2.5"
-                                >
-                                  <div className="font-black text-xs" style={{ color: accentInk }}>تعديل سجل تسميع اليوم والغد:</div>
-                                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                                    <div>
-                                      <label className="text-[10px] font-bold block mb-0.5" style={{ color: subtextColor }}>تسميع اليوم الجديد:</label>
-                                      <input
-                                        type="text"
-                                        value={evalEditFormData.newMemorization}
-                                        onChange={e => setEvalEditFormData(prev => ({ ...prev, newMemorization: e.target.value }))}
-                                        style={{ backgroundColor: inputBgColor, borderColor: borderColor, color: textColor }}
-                                        className="w-full border-2 rounded-xl p-1.5 text-xs font-bold outline-none focus:border-[var(--omran-accent)]"
-                                      />
-                                    </div>
-                                    <div>
-                                      <label className="text-[10px] font-bold block mb-0.5" style={{ color: subtextColor }}>مراجعة اليوم:</label>
-                                      <input
-                                        type="text"
-                                        value={evalEditFormData.review}
-                                        onChange={e => setEvalEditFormData(prev => ({ ...prev, review: e.target.value }))}
-                                        style={{ backgroundColor: inputBgColor, borderColor: borderColor, color: textColor }}
-                                        className="w-full border-2 rounded-xl p-1.5 text-xs font-bold outline-none focus:border-[var(--omran-accent)]"
-                                      />
-                                    </div>
-                                  </div>
-                                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                                    <div>
-                                      <label className="text-[10px] font-bold block mb-0.5" style={{ color: subtextColor }}>مقرر حفظ الغد:</label>
-                                      <input
-                                        type="text"
-                                        value={evalEditFormData.tomorrowNew}
-                                        onChange={e => setEvalEditFormData(prev => ({ ...prev, tomorrowNew: e.target.value }))}
-                                        style={{ backgroundColor: inputBgColor, borderColor: borderColor, color: textColor }}
-                                        className="w-full border-2 rounded-xl p-1.5 text-xs font-bold outline-none focus:border-[var(--omran-accent)]"
-                                      />
-                                    </div>
-                                    <div>
-                                      <label className="text-[10px] font-bold block mb-0.5" style={{ color: subtextColor }}>مقرر مراجعة الغد:</label>
-                                      <input
-                                        type="text"
-                                        value={evalEditFormData.tomorrowReview}
-                                        onChange={e => setEvalEditFormData(prev => ({ ...prev, tomorrowReview: e.target.value }))}
-                                        style={{ backgroundColor: inputBgColor, borderColor: borderColor, color: textColor }}
-                                        className="w-full border-2 rounded-xl p-1.5 text-xs font-bold outline-none focus:border-[var(--omran-accent)]"
-                                      />
-                                    </div>
-                                  </div>
-                                  <div>
-                                    <label className="text-[10px] font-bold block mb-0.5" style={{ color: subtextColor }}>ملاحظات المعلم:</label>
-                                    <input
-                                      type="text"
-                                      value={evalEditFormData.teacherNotes}
-                                      onChange={e => setEvalEditFormData(prev => ({ ...prev, teacherNotes: e.target.value }))}
-                                      style={{ backgroundColor: inputBgColor, borderColor: borderColor, color: textColor }}
-                                      className="w-full border-2 rounded-xl p-1.5 text-xs font-bold outline-none focus:border-[var(--omran-accent)]"
-                                    />
-                                  </div>
-
-                                  <div className="flex gap-2 pt-1">
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        const targetSt = scopedStudents.find(s => s.id === msg.action.data.student.id) || msg.action.data.student;
-                                        handleSaveEvaluationEdit(
-                                          targetSt,
-                                          evalEditFormData.newMemorization,
-                                          evalEditFormData.review,
-                                          evalEditFormData.teacherNotes,
-                                          evalEditFormData.tomorrowNew,
-                                          evalEditFormData.tomorrowReview,
-                                          evalEditFormData.tomorrowNote
-                                        );
-                                      }}
-                                      style={{ backgroundColor: accentColor, borderColor: accentColor, borderBottomColor: accentShadow, color: accentText }}
-                                      className="flex-1 py-2 rounded-xl border-2 border-b-4 font-black text-xs cursor-pointer hover:brightness-105 active:translate-y-[1px]"
-                                    >
-                                      حفظ التعديلات في المنظومة ✓
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => setEditingEvalStudent(null)}
-                                      style={{ backgroundColor: inputBgColor, borderColor: borderColor, color: textColor }}
-                                      className="px-3 py-2 border-2 rounded-xl font-black text-xs cursor-pointer"
-                                    >
-                                      إلغاء
-                                    </button>
-                                  </div>
-                                </div>
-                              ) : (
-                                <div className="space-y-1.5">
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setEditingEvalStudent(msg.action.data?.student);
-                                      setEvalEditFormData({
-                                        newMemorization: msg.action.data?.recitationDetails?.newMemorizationAchieved || '',
-                                        review: msg.action.data?.recitationDetails?.reviewAchieved || '',
-                                        teacherNotes: msg.action.data?.recitationDetails?.teacherNotes || '',
-                                        tomorrowNew: msg.action.data?.tomorrowAssignment?.tomorrowNewItem?.surahName || '',
-                                        tomorrowReview: msg.action.data?.tomorrowAssignment?.tomorrowReviewItem?.surahName || '',
-                                        tomorrowNote: msg.action.data?.tomorrowAssignment?.tomorrowDailyNote || '',
-                                      });
-                                    }}
-                                    style={{ backgroundColor: cardColor, borderColor: borderColor, borderBottomColor: cardShadow, color: accentInk }}
-                                    className="w-full py-2 rounded-xl border-2 border-b-4 font-black text-xs flex items-center justify-center gap-1.5 cursor-pointer hover:brightness-95 active:translate-y-[1px] transition-all"
-                                  >
-                                    <Edit3 className="w-3.5 h-3.5" style={{ color: accentColor }} />
-                                    <span>تعديل سريع لسجل التسميع ومقرر الغد هنا</span>
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      if (onNavigateTab) {
-                                        onNavigateTab('evaluation', {
-                                          studentId: msg.action.data?.student?.id,
-                                          searchQuery: msg.action.data?.student?.name,
-                                        });
-                                      }
-                                      setIsOpen(false);
-                                    }}
-                                    style={{ backgroundColor: accentColor, borderColor: accentColor, borderBottomColor: accentShadow, color: accentText }}
-                                    className="w-full py-2 rounded-xl border-2 border-b-4 font-black text-xs flex items-center justify-center gap-1.5 cursor-pointer hover:brightness-105 active:translate-y-[1px] transition-all"
-                                  >
-                                    <ExternalLink className="w-3.5 h-3.5" />
-                                    <span>الانتقال لقسم تقييم التسميع لهذا الطالب 📖</span>
-                                  </button>
-                                </div>
-                              )}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  handleSafeNavigateTab('evaluation', {
+                                    studentId: msg.action.data?.student?.id,
+                                    highlightId: msg.action.data?.student?.id,
+                                    searchQuery: msg.action.data?.student?.name,
+                                  });
+                                }}
+                                style={{ backgroundColor: accentColor, borderColor: accentColor, borderBottomColor: accentShadow, color: accentText }}
+                                className="w-full py-2 rounded-xl border-2 border-b-4 font-black text-xs flex items-center justify-center gap-1.5 cursor-pointer hover:brightness-105 active:translate-y-[1px] transition-all"
+                              >
+                                <ExternalLink className="w-3.5 h-3.5" />
+                                <span>الانتقال لقسم تقييم التسميع لهذا الطالب</span>
+                              </button>
                             </div>
                           </div>
                         )}
@@ -6761,7 +5104,7 @@ export const QuranAIAssistant: React.FC<QuranAIAssistantProps> = ({
                               </div>
                               <div style={{ backgroundColor: cardColor, borderColor: borderColor }} className="p-2.5 rounded-xl border-2">
                                 <span className="text-[10px] font-bold block mb-0.5" style={{ color: subtextColor }}>رصيد النقاط</span>
-                                <span className="text-sm font-black font-mono" style={{ color: accentColor }}>{msg.action.data?.student?.totalPoints || 0} ⭐</span>
+                                <span className="text-sm font-black font-mono" style={{ color: accentColor }}>{roundMax2(Number(msg.action.data?.student?.totalPoints || 0))} ⭐</span>
                               </div>
                             </div>
 
@@ -6957,23 +5300,18 @@ export const QuranAIAssistant: React.FC<QuranAIAssistantProps> = ({
                                   <span>تصدير Excel</span>
                                 </button>
 
-                                {/* Save to Library Button */}
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    handleSaveToLibrary(
-                                      msg.action?.title || 'التقرير القرآني الشامل للطلاب',
-                                      'recitation_archive',
-                                      ((msg.action?.data?.students || msg.action?.data?.rows || []) as any[]),
-                                      msg.id
-                                    );
-                                  }}
-                                  style={{ backgroundColor: inputBgColor, borderColor: borderColor, borderBottomColor: cardShadow, color: textColor }}
-                                  className="px-2.5 py-1.5 rounded-xl border-2 border-b-4 font-black text-[11px] flex items-center gap-1 cursor-pointer hover:brightness-95 active:translate-y-[1px] transition-all"
-                                >
-                                  <Bookmark className="w-3.5 h-3.5" style={{ color: accentColor }} />
-                                  <span>حفظ في المكتبة</span>
-                                </button>
+                                {/* Open Library Section (Read-Only Shortcut) */}
+                                {isTabAllowedForRole('library') && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleSafeNavigateTab('library')}
+                                    style={{ backgroundColor: inputBgColor, borderColor: borderColor, borderBottomColor: cardShadow, color: textColor }}
+                                    className="px-2.5 py-1.5 rounded-xl border-2 border-b-4 font-black text-[11px] flex items-center gap-1 cursor-pointer hover:brightness-95 active:translate-y-[1px] transition-all"
+                                  >
+                                    <ExternalLink className="w-3.5 h-3.5" style={{ color: accentColor }} />
+                                    <span>فتح المكتبة</span>
+                                  </button>
+                                )}
                               </div>
                             </div>
 
@@ -7018,7 +5356,7 @@ export const QuranAIAssistant: React.FC<QuranAIAssistantProps> = ({
                                           style={{ backgroundColor: accentSoft, borderColor: accentSoftBorder, color: accentInk }}
                                           className="text-[10px] px-2 py-0.5 rounded-xl font-black border"
                                         >
-                                          +{st.pointsEarned ?? st.totalPoints ?? 10} ⭐
+                                          +{roundMax2(Number(st.pointsEarned ?? st.totalPoints ?? 10))} ⭐
                                         </span>
                                       </div>
                                     </div>
@@ -7046,7 +5384,7 @@ export const QuranAIAssistant: React.FC<QuranAIAssistantProps> = ({
                                           style={{ backgroundColor: accentSoft, borderColor: accentSoftBorder, color: accentInk }}
                                           className="shrink-0 px-2 py-0.5 rounded-xl font-black text-[10px] border"
                                         >
-                                          {st.facesLabel || `${st.facesCount || 0} وجه`}
+                                          {st.facesLabel || `${roundMax2(Number(st.facesCount || 0))} وجه`}
                                         </span>
                                       </div>
                                       <div
@@ -7084,9 +5422,9 @@ export const QuranAIAssistant: React.FC<QuranAIAssistantProps> = ({
                                             <p style="margin: 4px 0;"><strong>اسم الطالب:</strong> ${st.studentName || st.name}</p>
                                             <p style="margin: 4px 0;"><strong>الحلقة القرآنية:</strong> ${st.halaqahName || ''} • <strong>المستوى:</strong> ${st.level || 'متوسط'}</p>
                                             <p style="margin: 4px 0;"><strong>السورة الحالية:</strong> سورة ${st.currentSurah || 'الفاتحة'} • <strong>المعدل اليومي:</strong> ${st.dailyNewTarget || 'نصف وجه'}</p>
-                                            <p style="margin: 4px 0;"><strong>ما سمّعه (حفظ جديد):</strong> ${st.newMemorization || 'متابعة الورد المقرر'} (${st.facesLabel || `${st.facesCount || 0} وجه`})</p>
+                                            <p style="margin: 4px 0;"><strong>ما سمّعه (حفظ جديد):</strong> ${st.newMemorization || 'متابعة الورد المقرر'} (${st.facesLabel || `${roundMax2(Number(st.facesCount || 0))} وجه`})</p>
                                             <p style="margin: 4px 0;"><strong>المراجعة والتثبيت:</strong> ${st.reviewAchieved || 'مراجعة وتثبيت المحفوظ'}</p>
-                                            <p style="margin: 4px 0;"><strong>رصيد النقاط والتميز:</strong> ${st.pointsEarned ?? st.totalPoints ?? 10} نقطة ⭐</p>
+                                            <p style="margin: 4px 0;"><strong>رصيد النقاط والتميز:</strong> ${roundMax2(Number(st.pointsEarned ?? st.totalPoints ?? 10))} نقطة ⭐</p>
                                             <p style="margin: 4px 0;"><strong>حالة الانضباط والحضور:</strong> ${st.attendanceStatus || 'حاضر'}</p>
                                             <p style="margin: 4px 0;"><strong>توجيهات المعلم:</strong> ${st.teacherNotes || 'طالب متميز ومواظب في الحلقة'}</p>
                                           </div>
@@ -7161,27 +5499,29 @@ export const QuranAIAssistant: React.FC<QuranAIAssistantProps> = ({
                               بإمكانك بصفتك المشرف تخصيص ألوان المنصة، واختيار الباقات المعتمدة، وضبط الشعار والألوان الأساسية لمجمعك من لوحة إعدادات المجمع مباشرة.
                             </p>
 
-                            <button
-                              type="button"
-                              onClick={() => {
-                                if (onOpenThemeCustomizer) {
-                                  onOpenThemeCustomizer(activeComplex?.id);
-                                } else if (onNavigateTab) {
-                                  onNavigateTab('settings');
-                                }
-                                setIsOpen(false);
-                              }}
-                              style={{
-                                backgroundColor: accentColor,
-                                borderColor: accentColor,
-                                borderBottomColor: accentShadow,
-                                color: accentText,
-                              }}
-                              className="w-full py-2.5 px-4 rounded-xl border-2 border-b-4 font-black text-xs flex items-center justify-center gap-2 cursor-pointer hover:brightness-105 active:translate-y-[1px] transition-all"
-                            >
-                              <Palette className="w-4 h-4" />
-                              <span>تغيير ثيم المجمع الآن (فتح نافذة الألوان والهوية مباشرة) 🎨</span>
-                            </button>
+                            {(isDeveloper || isSupervisor) && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (onOpenThemeCustomizer) {
+                                    onOpenThemeCustomizer(activeComplex?.id);
+                                  } else {
+                                    handleSafeNavigateTab('settings');
+                                  }
+                                  setIsOpen(false);
+                                }}
+                                style={{
+                                  backgroundColor: accentColor,
+                                  borderColor: accentColor,
+                                  borderBottomColor: accentShadow,
+                                  color: accentText,
+                                }}
+                                className="w-full py-2.5 px-4 rounded-xl border-2 border-b-4 font-black text-xs flex items-center justify-center gap-2 cursor-pointer hover:brightness-105 active:translate-y-[1px] transition-all"
+                              >
+                                <Palette className="w-4 h-4" />
+                                <span>تغيير ثيم المجمع الآن</span>
+                              </button>
+                            )}
                           </div>
                         )}
 
@@ -7323,26 +5663,22 @@ export const QuranAIAssistant: React.FC<QuranAIAssistantProps> = ({
                               </div>
                             </div>
 
-                            {/* Navigation Shortcut */}
-                            <button
-                              type="button"
-                              onClick={() => {
-                                if (onNavigateTab) {
-                                  onNavigateTab('halaqah_plans', { highlightId: msg.action.data.studentId });
-                                  setIsOpen(false);
-                                }
-                              }}
-                              className="w-full py-2.5 px-4 rounded-xl border-2 border-b-4 font-black text-xs cursor-pointer transition-all flex items-center justify-center gap-2 hover:brightness-105 active:translate-y-[1px]"
-                              style={{
-                                backgroundColor: accentColor,
-                                borderColor: accentColor,
-                                borderBottomColor: accentShadow,
-                                color: accentText,
-                              }}
-                            >
-                              <ExternalLink className="w-3.5 h-3.5" />
-                              <span>فتح تفاصيل الخطة في قسم ضبط الخطط ومواعيد الختم</span>
-                            </button>
+                            {isTabAllowedForRole('halaqah_plans') && (
+                              <button
+                                type="button"
+                                onClick={() => handleSafeNavigateTab('halaqah_plans', { highlightId: msg.action.data.studentId })}
+                                className="w-full py-2.5 px-4 rounded-xl border-2 border-b-4 font-black text-xs cursor-pointer transition-all flex items-center justify-center gap-2 hover:brightness-105 active:translate-y-[1px]"
+                                style={{
+                                  backgroundColor: accentColor,
+                                  borderColor: accentColor,
+                                  borderBottomColor: accentShadow,
+                                  color: accentText,
+                                }}
+                              >
+                                <ExternalLink className="w-3.5 h-3.5" />
+                                <span>فتح تفاصيل الخطة في قسم ضبط الخطط ومواعيد الختم</span>
+                              </button>
+                            )}
                           </div>
                         )}
 
@@ -7405,26 +5741,22 @@ export const QuranAIAssistant: React.FC<QuranAIAssistantProps> = ({
                               <div className="text-xs font-black" style={{ color: textColor }}>{msg.action.data.strategyLabel}</div>
                             </div>
 
-                            {/* Navigation Shortcut to halaqah_plans */}
-                            <button
-                              type="button"
-                              onClick={() => {
-                                if (onNavigateTab) {
-                                  onNavigateTab('halaqah_plans');
-                                  setIsOpen(false);
-                                }
-                              }}
-                              className="w-full py-2.5 px-4 rounded-xl border-2 border-b-4 font-black text-xs cursor-pointer transition-all flex items-center justify-center gap-2 hover:brightness-105 active:translate-y-[1px]"
-                              style={{
-                                backgroundColor: accentColor,
-                                borderColor: accentColor,
-                                borderBottomColor: accentShadow,
-                                color: accentText,
-                              }}
-                            >
-                              <Sliders className="w-3.5 h-3.5" />
-                              <span>فتح وتعديل شاشة ضبط الخطة ومواعيد الختم</span>
-                            </button>
+                            {isTabAllowedForRole('halaqah_plans') && (
+                              <button
+                                type="button"
+                                onClick={() => handleSafeNavigateTab('halaqah_plans')}
+                                className="w-full py-2.5 px-4 rounded-xl border-2 border-b-4 font-black text-xs cursor-pointer transition-all flex items-center justify-center gap-2 hover:brightness-105 active:translate-y-[1px]"
+                                style={{
+                                  backgroundColor: accentColor,
+                                  borderColor: accentColor,
+                                  borderBottomColor: accentShadow,
+                                  color: accentText,
+                                }}
+                              >
+                                <Sliders className="w-3.5 h-3.5" />
+                                <span>فتح شاشة ضبط الخطة ومواعيد الختم</span>
+                              </button>
+                            )}
                           </div>
                         )}
                       </div>
@@ -7445,7 +5777,7 @@ export const QuranAIAssistant: React.FC<QuranAIAssistantProps> = ({
                       >
                         <div className="flex items-center justify-between gap-2">
                           <div className="flex items-center gap-2 font-black" style={{ color: accentInk }}>
-                            <BrainCircuit className="w-4 h-4 animate-spin shrink-0" style={{ color: accentColor }} />
+                            <BrainCircuit className="w-4 h-4 shrink-0" style={{ color: accentColor }} />
                             <span>{thinkingStages[thinkingStageIndex] || 'جاري التفكير والتحليل...'}</span>
                           </div>
                           <span
@@ -7528,7 +5860,7 @@ export const QuranAIAssistant: React.FC<QuranAIAssistantProps> = ({
                       </div>
 
                       <div className="flex-1 overflow-y-auto space-y-1.5 pr-1">
-                        {students
+                        {scopedStudents
                           .filter(s => {
                             if (!studentCoachingSearch.trim()) return true;
                             const normQ = normalizeArabic(studentCoachingSearch);

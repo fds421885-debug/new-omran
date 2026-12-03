@@ -1,6 +1,6 @@
 /**
- * Helper to smoothly scroll to any element and pulse it 3 times with the Complex Theme colors.
- * After 3 pulses (~2.4s), the pulse cleanly stops.
+ * Helper to smoothly scroll to any element and pulse it 2 times with the Complex Theme colors.
+ * After 2 pulses (~2.8s), the pulse cleanly stops.
  */
 export function triggerComplexThemePulse(elementOrId: string | HTMLElement | null | undefined): void {
   if (!elementOrId) return;
@@ -34,21 +34,21 @@ export function triggerComplexThemePulse(elementOrId: string | HTMLElement | nul
 
     if (el) {
       el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      el.classList.remove('complex-theme-pulse-3');
+      el.classList.remove('omran-highlight-pulse', 'complex-theme-pulse-3');
       // Force reflow
       void el.offsetWidth;
-      el.classList.add('complex-theme-pulse-3');
+      el.classList.add('omran-highlight-pulse');
 
-      // Stop pulsing after 3 iterations (0.8s * 3 = 2.4s)
+      // Stop pulsing cleanly after 2 iterations (1.4s * 2 = 2.8s)
       setTimeout(() => {
-        el?.classList.remove('complex-theme-pulse-3');
-      }, 2600);
+        el?.classList.remove('omran-highlight-pulse', 'complex-theme-pulse-3');
+      }, 2950);
     }
   };
 
-  // Run with slight delay for render stability
-  setTimeout(runPulse, 120);
-  setTimeout(runPulse, 380);
+  // Run with slight delay for render stability after tab switch
+  setTimeout(runPulse, 140);
+  setTimeout(runPulse, 420);
 }
 
 /**
