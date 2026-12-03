@@ -25,7 +25,8 @@ import {
   ClipboardCheck,
   Upload,
   Building2,
-  X
+  X,
+  Globe
 } from 'lucide-react';
 import {
   LibraryDocument,
@@ -57,6 +58,7 @@ interface LibraryTabProps {
   googleAuthConfig?: GoogleOAuthConfig;
   driveUploadVersion?: number;
   onRefreshGoogleAuth?: () => Promise<void>;
+  onLinkByUrl?: (url: string) => Promise<void>;
   onSaveDocument: (
     doc: LibraryDocument,
     options?: {
@@ -85,6 +87,7 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
   googleAuthConfig,
   driveUploadVersion = 0,
   onRefreshGoogleAuth,
+  onLinkByUrl,
   onSaveDocument,
   onDeleteDocument,
   initialHighlightId,
@@ -100,6 +103,10 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
   const [isSyncingDrive, setIsSyncingDrive] = useState(false);
   const [needsSessionRefresh, setNeedsSessionRefresh] = useState(false);
   const [isLinkingAccount, setIsLinkingAccount] = useState(false);
+  const [isLinkingByUrl, setIsLinkingByUrl] = useState(false);
+  const [libraryUrlInput, setLibraryUrlInput] = useState('');
+  const [isEditUrlModalOpen, setIsEditUrlModalOpen] = useState(false);
+  const [editUrlInput, setEditUrlInput] = useState('');
   const [isUnlinkingAccount, setIsUnlinkingAccount] = useState(false);
   const [confirmUnlinkModal, setConfirmUnlinkModal] = useState(false);
 
@@ -191,7 +198,7 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
 
   // 1. Initial load ONLY ONCE per linked complex (no polling, no state-update loop)
   const linkedAccountIdentity = isComplexGoogleLinked
-    ? `${complexId}:${googleAuthConfig?.connectedEmail || 'linked'}`
+    ? `${complexId}:${googleAuthConfig?.connectedEmail || googleAuthConfig?.customLibraryUrl || 'linked'}`
     : '';
 
   useEffect(() => {
@@ -242,6 +249,31 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
     }
   };
 
+  const handleLinkByUrlSubmit = async (rawUrl: string, fromEditModal = false) => {
+    const trimmed = rawUrl.trim();
+    if (!trimmed) {
+      showToast('error', 'يرجى إدخال رابط المكتبة أو رابط مجلد Google Drive.');
+      return;
+    }
+    setIsLinkingByUrl(true);
+    try {
+      if (onLinkByUrl) {
+        await onLinkByUrl(trimmed);
+      } else {
+        await GoogleWorkspaceService.linkLibraryByUrl(trimmed, complexId, complexName);
+      }
+      if (onRefreshGoogleAuth) await onRefreshGoogleAuth();
+      loadedDriveComplexKeyRef.current = `${complexId}:${trimmed}`;
+      setLibraryUrlInput('');
+      if (fromEditModal) setIsEditUrlModalOpen(false);
+      showToast('success', `تم حفظ رابط مكتبة (${complexName}) وربطها بشكل دائم للأبد ✓`, trimmed);
+    } catch (err: any) {
+      showToast('error', err?.message || 'تعذر حفظ رابط المكتبة.');
+    } finally {
+      setIsLinkingByUrl(false);
+    }
+  };
+
   const handleConfirmUnlinkComplex = async () => {
     setIsUnlinkingAccount(true);
     try {
@@ -249,7 +281,7 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
       setDriveDocs([]);
       setConfirmUnlinkModal(false);
       if (onRefreshGoogleAuth) await onRefreshGoogleAuth();
-      showToast('success', `تم إلغاء ربط حساب Google عن (${complexName}) بشكل مستقل دون التأثير على أي مجمع آخر.`);
+      showToast('success', `تم إلغاء ربط المكتبة عن (${complexName}) بشكل مستقل دون التأثير على أي مجمع آخر.`);
     } catch (err: any) {
       showToast('error', err?.message || 'تعذر إلغاء ربط الحساب.');
     } finally {
@@ -687,11 +719,11 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
               </div>
             </div>
 
-            <div className="pt-3 flex flex-col sm:flex-row items-center justify-center gap-4">
+            <div className="pt-3 flex flex-col items-center justify-center gap-4">
               <button
                 type="button"
                 onClick={handleLinkComplexLibrary}
-                disabled={isLinkingAccount}
+                disabled={isLinkingAccount || isLinkingByUrl}
                 className="w-full sm:w-auto px-8 py-4 rounded-2xl bg-[#58cc02] hover:bg-[#61e002] text-white font-black text-base border-2 border-b-[6px] border-[#46a302] active:translate-y-[2px] active:border-b-2 transition-all flex items-center justify-center gap-3 shadow-xl disabled:opacity-60 cursor-pointer"
               >
                 {isLinkingAccount ? (
@@ -702,15 +734,56 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
                 ) : (
                   <>
                     <Link2 className="w-5 h-5 stroke-[2.6]" />
-                    <span>ربط حساب Google وتفعيل مكتبة المجمع الآن</span>
+                    <span>ربط حساب Google وتفعيل مكتبة المجمع للأبد</span>
                   </>
                 )}
               </button>
+
+              <form
+                onSubmit={e => {
+                  e.preventDefault();
+                  handleLinkByUrlSubmit(libraryUrlInput);
+                }}
+                className="w-full max-w-2xl rounded-3xl bg-[var(--complex-secondary,#1b2e35)] border-2 border-b-4 border-[var(--complex-border,#2b4550)] p-4 sm:p-5 text-right space-y-3"
+              >
+                <div className="flex items-center gap-2 text-xs sm:text-sm font-black text-[var(--complex-accent,#ffc800)]">
+                  <Globe className="w-4 h-4 shrink-0" />
+                  <span>أو الصق رابط مجلد Google Drive / رابط المكتبة للربط الدائم (يُحفظ للأبد):</span>
+                </div>
+                <div className="flex flex-col sm:flex-row gap-2.5">
+                  <input
+                    type="url"
+                    dir="ltr"
+                    value={libraryUrlInput}
+                    onChange={e => setLibraryUrlInput(e.target.value)}
+                    disabled={isLinkingAccount || isLinkingByUrl}
+                    placeholder="https://drive.google.com/drive/folders/..."
+                    className="flex-1 rounded-2xl px-4 py-3 text-xs sm:text-sm font-bold bg-[var(--complex-primary,#131f24)] text-white border-2 border-[var(--complex-border,#2b4550)] focus:outline-none focus:border-[var(--complex-accent,#ffc800)]"
+                  />
+                  <button
+                    type="submit"
+                    disabled={isLinkingAccount || isLinkingByUrl || !libraryUrlInput.trim()}
+                    className="px-6 py-3 rounded-2xl bg-[#1cb0f6] hover:brightness-105 text-white font-black text-xs sm:text-sm border-2 border-b-4 border-[#1899d6] active:translate-y-[2px] active:border-b-2 transition-all flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer shrink-0"
+                  >
+                    {isLinkingByUrl ? (
+                      <>
+                        <RefreshCw className="w-4 h-4 animate-spin" />
+                        <span>جاري الحفظ...</span>
+                      </>
+                    ) : (
+                      <>
+                        <CheckCircle2 className="w-4 h-4" />
+                        <span>حفظ الرابط وربط المكتبة للأبد</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </form>
             </div>
 
             <div className="inline-flex items-center gap-2 text-xs font-bold text-slate-400">
               <ShieldCheck className="w-4 h-4 text-[#58cc02]" />
-              <span>كل مجمع يحتفظ بحساب Google ومجلد Drive مستقل تماماً 100%</span>
+              <span>كل مجمع يحتفظ بربط مستقل ومحفوظ في قاعدة البيانات بشكل دائم 100%</span>
             </div>
           </div>
         </div>
@@ -723,6 +796,7 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
   // ============================================================================
   const sectionFoldersMeta = googleAuthConfig?.driveSectionFolders;
   const rootFolderUrl =
+    googleAuthConfig?.customLibraryUrl ||
     googleAuthConfig?.driveRootFolderUrl ||
     (googleAuthConfig?.driveRootFolderId
       ? `https://drive.google.com/drive/folders/${googleAuthConfig.driveRootFolderId}`
@@ -826,13 +900,13 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
         </div>
       )}
 
-      {/* Session Re-auth Notice if browser restarted */}
-      {needsSessionRefresh && (
+      {/* Session Re-auth Notice if browser restarted and linked via Google Account */}
+      {needsSessionRefresh && googleAuthConfig?.linkMode !== 'url' && (
         <div className="rounded-2xl bg-[var(--complex-secondary,#1b2e35)] border-2 border-b-4 border-[var(--complex-accent,#ffc800)] p-4 flex flex-col sm:flex-row items-center justify-between gap-3">
           <div className="flex items-center gap-3 text-xs sm:text-sm font-extrabold text-white">
             <HardDrive className="w-5 h-5 text-[var(--complex-accent,#ffc800)] shrink-0" />
             <span>
-              لتحديث أحدث الملفات مباشرة من Google Drive ({googleAuthConfig?.connectedEmail})، اضغط لتنشيط الجلسة السحابية:
+              المكتبة مربوطة ومحفوظة للأبد ({googleAuthConfig?.connectedEmail}). لتنشيط مزامنة Google Drive المباشرة في هذه الجلسة:
             </span>
           </div>
           <button
@@ -861,11 +935,15 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
                 </h2>
                 <span className="px-3 py-1 rounded-xl bg-[#58cc02]/20 border border-[#58cc02]/50 text-[#58cc02] text-xs font-black flex items-center gap-1.5">
                   <CheckCircle2 className="w-3.5 h-3.5" />
-                  <span>مربوط بـ {googleAuthConfig?.connectedEmail || 'Google Drive'}</span>
+                  <span>
+                    {googleAuthConfig?.linkMode === 'url'
+                      ? 'مربوط برابط دائم محفوظ'
+                      : `مربوط بـ ${googleAuthConfig?.connectedEmail || 'Google Drive'}`}
+                  </span>
                 </span>
               </div>
               <p className="text-xs sm:text-sm font-bold text-slate-300">
-                مكتبة مستقلة خاصة بـ <span className="text-[var(--complex-accent,#ffc800)] font-black">{complexName}</span> — تُحفظ كافة الملفات وتُجلب مباشرة من مجلدات Google Drive الخاصة بهذا المجمع.
+                مكتبة مستقلة خاصة بـ <span className="text-[var(--complex-accent,#ffc800)] font-black">{complexName}</span> — الربط محفوظ بشكل دائم ولا يتطلب إعادة الربط عند تحديث الصفحة.
               </p>
             </div>
           </div>
@@ -879,19 +957,23 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
                 className="px-4 py-2.5 rounded-2xl bg-[var(--complex-secondary,#1b2e35)] hover:brightness-110 text-[var(--complex-accent,#ffc800)] font-black text-xs border-2 border-b-4 border-[var(--complex-border,#2b4550)] active:translate-y-[2px] transition-all flex items-center gap-2"
               >
                 <HardDrive className="w-4 h-4" />
-                <span>فتح مجلد المجمع في Drive</span>
+                <span>فتح رابط المكتبة المحفوظ</span>
                 <ExternalLink className="w-3.5 h-3.5" />
               </a>
             )}
 
             <button
               type="button"
-              onClick={() => syncFromComplexGoogleDrive(needsSessionRefresh)}
+              onClick={() =>
+                syncFromComplexGoogleDrive(
+                  Boolean(needsSessionRefresh && googleAuthConfig?.linkMode !== 'url')
+                )
+              }
               disabled={isSyncingDrive}
               className="px-4 py-2.5 rounded-2xl bg-[#1cb0f6] hover:brightness-105 text-white font-black text-xs border-2 border-b-4 border-[#1899d6] active:translate-y-[2px] transition-all flex items-center gap-2 disabled:opacity-60 cursor-pointer"
             >
               <RefreshCw className={`w-4 h-4 ${isSyncingDrive ? 'animate-spin' : ''}`} />
-              <span>{isSyncingDrive ? 'جاري الجلب من Drive...' : 'تحديث من Drive'}</span>
+              <span>{isSyncingDrive ? 'جاري التحديث...' : 'تحديث الملفات'}</span>
             </button>
 
             <button
@@ -918,15 +1000,29 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
             </button>
 
             {(isSupervisor || isDeveloper) && (
-              <button
-                type="button"
-                onClick={() => setConfirmUnlinkModal(true)}
-                className="px-3.5 py-2.5 rounded-2xl bg-[#ff4b4b]/15 hover:bg-[#ff4b4b]/25 text-[#ff4b4b] font-black text-xs border-2 border-b-4 border-[#ff4b4b]/40 active:translate-y-[2px] transition-all flex items-center gap-1.5 cursor-pointer"
-                title="إلغاء ربط حساب Google عن هذا المجمع فقط"
-              >
-                <Unlink className="w-4 h-4" />
-                <span>إلغاء الربط</span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditUrlInput(rootFolderUrl || '');
+                    setIsEditUrlModalOpen(true);
+                  }}
+                  className="px-3.5 py-2.5 rounded-2xl bg-[var(--complex-secondary,#1b2e35)] hover:brightness-110 text-slate-200 font-black text-xs border-2 border-b-4 border-[var(--complex-border,#2b4550)] active:translate-y-[2px] transition-all flex items-center gap-1.5 cursor-pointer"
+                  title="تحديث رابط المكتبة المحفوظ لهذا المجمع"
+                >
+                  <Globe className="w-4 h-4 text-[var(--complex-accent,#ffc800)]" />
+                  <span>تعديل الرابط</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmUnlinkModal(true)}
+                  className="px-3.5 py-2.5 rounded-2xl bg-[#ff4b4b]/15 hover:bg-[#ff4b4b]/25 text-[#ff4b4b] font-black text-xs border-2 border-b-4 border-[#ff4b4b]/40 active:translate-y-[2px] transition-all flex items-center gap-1.5 cursor-pointer"
+                  title="إلغاء ربط المكتبة عن هذا المجمع فقط"
+                >
+                  <Unlink className="w-4 h-4" />
+                  <span>إلغاء الربط</span>
+                </button>
+              </>
             )}
           </div>
         </div>
@@ -1382,16 +1478,16 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
         </div>
       )}
 
-      {/* Mandatory Confirmation Modal: Unlink Complex Google Account */}
+      {/* Mandatory Confirmation Modal: Unlink Complex Google Account / Saved URL */}
       {confirmUnlinkModal && (
         <div className="fixed inset-0 z-[210] bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4">
           <div className="w-full max-w-md rounded-[32px] bg-[var(--complex-card,#203843)] border-2 border-b-[6px] border-[#ff4b4b] p-6 text-center space-y-4 shadow-2xl">
             <div className="w-16 h-16 rounded-3xl bg-[#ff4b4b]/15 border-2 border-[#ff4b4b]/40 text-[#ff4b4b] flex items-center justify-center mx-auto">
               <Unlink className="w-8 h-8" />
             </div>
-            <h3 className="text-xl font-black text-white">تأكيد إلغاء ربط حساب Google للمجمع</h3>
+            <h3 className="text-xl font-black text-white">تأكيد إلغاء ربط المكتبة للمجمع</h3>
             <p className="text-xs sm:text-sm font-bold text-slate-300 leading-relaxed">
-              سيتم فصل حساب Google ({googleAuthConfig?.connectedEmail}) عن <span className="text-[var(--complex-accent,#ffc800)]">{complexName}</span> فقط، وستتوقف المكتبة ونماذج Google في هذا المجمع لحين ربط حساب جديد (دون حذف ملفاتك الموجودة في Google Drive).
+              سيتم فصل الربط ({googleAuthConfig?.connectedEmail || googleAuthConfig?.customLibraryUrl || 'الرابط المحفوظ'}) عن <span className="text-[var(--complex-accent,#ffc800)]">{complexName}</span> فقط، ولن تفتح المكتبة تلقائياً لحين إعادة ربطها (دون حذف ملفاتك المحفوظة في Google Drive).
             </p>
             <div className="flex items-center gap-3 pt-2">
               <button
@@ -1416,6 +1512,69 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
                 إلغاء
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Edit / Update Permanent Library URL Modal */}
+      {isEditUrlModalOpen && (
+        <div className="fixed inset-0 z-[210] bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4">
+          <div className="w-full max-w-md rounded-[32px] bg-[var(--complex-card,#203843)] border-2 border-b-[6px] border-[var(--complex-accent,#ffc800)] p-6 space-y-4 shadow-2xl">
+            <div className="flex items-center justify-between">
+              <h3 className="text-lg font-black text-white flex items-center gap-2">
+                <Globe className="w-5 h-5 text-[var(--complex-accent,#ffc800)]" />
+                <span>تحديث رابط المكتبة الدائم</span>
+              </h3>
+              <button
+                type="button"
+                onClick={() => setIsEditUrlModalOpen(false)}
+                className="text-slate-400 hover:text-white p-1"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <p className="text-xs font-bold text-slate-300 leading-relaxed">
+              الصق رابط مجلد Google Drive أو رابط المكتبة الخاص بـ <span className="text-[var(--complex-accent,#ffc800)]">{complexName}</span> وسيُحفظ للأبد في قاعدة البيانات.
+            </p>
+            <form
+              onSubmit={e => {
+                e.preventDefault();
+                handleLinkByUrlSubmit(editUrlInput, true);
+              }}
+              className="space-y-4"
+            >
+              <input
+                type="url"
+                dir="ltr"
+                required
+                value={editUrlInput}
+                onChange={e => setEditUrlInput(e.target.value)}
+                placeholder="https://drive.google.com/drive/folders/..."
+                className="w-full rounded-2xl p-3 text-xs sm:text-sm font-bold bg-[var(--complex-primary,#131f24)] text-white border-2 border-[var(--complex-border,#2b4550)] focus:outline-none focus:border-[var(--complex-accent,#ffc800)]"
+              />
+              <div className="flex items-center gap-3">
+                <button
+                  type="submit"
+                  disabled={isLinkingByUrl || !editUrlInput.trim()}
+                  className="flex-1 py-3 rounded-2xl bg-[#58cc02] hover:bg-[#61e002] text-white font-black text-xs sm:text-sm border-2 border-b-4 border-[#46a302] active:translate-y-[2px] flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
+                >
+                  {isLinkingByUrl ? (
+                    <RefreshCw className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <CheckCircle2 className="w-4 h-4" />
+                  )}
+                  <span>حفظ الرابط للأبد</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsEditUrlModalOpen(false)}
+                  disabled={isLinkingByUrl}
+                  className="py-3 px-5 rounded-2xl bg-[var(--complex-secondary,#1b2e35)] text-slate-300 font-extrabold text-xs sm:text-sm border-2 border-b-4 border-[var(--complex-border,#2b4550)] cursor-pointer"
+                >
+                  إلغاء
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

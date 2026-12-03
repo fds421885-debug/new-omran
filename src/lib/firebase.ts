@@ -2914,6 +2914,10 @@ export class OmranDataService {
       ...existingLocal,
       ...complex,
       mailConfig: complex.mailConfig !== undefined ? complex.mailConfig : existingLocal?.mailConfig,
+      googleWorkspaceConfig:
+        complex.googleWorkspaceConfig !== undefined
+          ? complex.googleWorkspaceConfig
+          : existingLocal?.googleWorkspaceConfig,
       updatedAt: new Date().toISOString()
     };
     const clean = cleanFirestoreData(enriched);
@@ -6704,42 +6708,143 @@ export class OmranDataService {
     return `google_oauth_${safeId}`;
   }
 
-  // Load Google OAuth Configuration strictly scoped to the specified or active Complex
+  // Pick the most authoritative GoogleOAuthConfig among candidates (respecting explicit disconnectedAt timestamps)
+  private static pickAuthoritativeGoogleOAuth(
+    candidates: Array<GoogleOAuthConfig | null | undefined>,
+    effectiveComplexId: string
+  ): GoogleOAuthConfig {
+    let bestLinked: GoogleOAuthConfig | null = null;
+    let latestDisconnectedAtMs = 0;
+    let latestDisconnectedCfg: GoogleOAuthConfig | null = null;
+
+    const toMs = (iso?: string) => {
+      if (!iso) return 0;
+      const t = Date.parse(iso);
+      return Number.isFinite(t) ? t : 0;
+    };
+
+    for (const cand of candidates) {
+      if (!cand) continue;
+      if (cand.complexId && cand.complexId !== effectiveComplexId) continue;
+
+      if (cand.isLinked) {
+        const candTime = Math.max(toMs(cand.connectedAt), toMs(cand.lastSyncAt), 1);
+        const bestTime = bestLinked ? Math.max(toMs(bestLinked.connectedAt), toMs(bestLinked.lastSyncAt), 1) : 0;
+        const candHasFolders = Boolean(cand.driveRootFolderId || cand.customLibraryUrl || cand.driveRootFolderUrl);
+        const bestHasFolders = Boolean(bestLinked?.driveRootFolderId || bestLinked?.customLibraryUrl || bestLinked?.driveRootFolderUrl);
+        if (!bestLinked || (candHasFolders && !bestHasFolders) || (candHasFolders === bestHasFolders && candTime >= bestTime)) {
+          bestLinked = { ...cand, complexId: effectiveComplexId, isLinked: true };
+        }
+      } else if (cand.disconnectedAt) {
+        const discMs = toMs(cand.disconnectedAt);
+        if (discMs >= latestDisconnectedAtMs) {
+          latestDisconnectedAtMs = discMs;
+          latestDisconnectedCfg = { ...cand, complexId: effectiveComplexId, isLinked: false };
+        }
+      }
+    }
+
+    if (bestLinked) {
+      const linkedMs = Math.max(toMs(bestLinked.connectedAt), toMs(bestLinked.lastSyncAt));
+      if (latestDisconnectedAtMs > linkedMs) {
+        return latestDisconnectedCfg!;
+      }
+      return bestLinked;
+    }
+
+    return latestDisconnectedCfg || { isLinked: false, complexId: effectiveComplexId };
+  }
+
+  // Load Google OAuth / Library Link Configuration strictly scoped to the specified or active Complex across DB layers
   static async loadGoogleOAuthConfig(complexId?: string): Promise<GoogleOAuthConfig> {
     const effectiveComplexId = (complexId || this.activeComplexId || 'default-complex').trim();
     const docId = this.getComplexGoogleOAuthDocId(effectiveComplexId);
+    const activeDb = this.getActiveDb();
+    const centralDb = this.getCentralDb();
+    const candidates: Array<GoogleOAuthConfig | null> = [];
+
     try {
-      const snap = await safeGetDoc(doc(this.getActiveDb(), 'settings', docId));
+      const snap = await safeGetDoc(doc(activeDb, 'settings', docId), 3500);
       if (snap.exists()) {
-        const data = snap.data() as GoogleOAuthConfig;
-        if (data.complexId && data.complexId !== effectiveComplexId) {
-          return { isLinked: false, complexId: effectiveComplexId };
-        }
-        return { ...data, complexId: effectiveComplexId };
+        candidates.push(snap.data() as GoogleOAuthConfig);
       }
-      return { isLinked: false, complexId: effectiveComplexId };
     } catch (e) {
       handleFirestoreError(e, OperationType.GET, `settings/${docId}`);
-      return { isLinked: false, complexId: effectiveComplexId };
     }
+
+    if (centralDb !== activeDb) {
+      try {
+        const cSnap = await safeGetDoc(doc(centralDb, 'settings', docId), 3000);
+        if (cSnap.exists()) {
+          candidates.push(cSnap.data() as GoogleOAuthConfig);
+        }
+      } catch {}
+    }
+
+    if (effectiveComplexId !== 'default-complex') {
+      try {
+        const compSnap = await safeGetDoc(doc(centralDb, 'complexes', effectiveComplexId), 2500);
+        if (compSnap.exists()) {
+          const compData = compSnap.data() as QuranComplex;
+          if (compData?.googleWorkspaceConfig) {
+            candidates.push(compData.googleWorkspaceConfig);
+          }
+        }
+      } catch {}
+    }
+
+    const resolved = this.pickAuthoritativeGoogleOAuth(candidates, effectiveComplexId);
+
+    // Self-heal activeDb if linked config was found in centralDb or complex document
+    if (resolved.isLinked) {
+      const activeFirst = candidates[0];
+      if (!activeFirst?.isLinked) {
+        try {
+          const { accessToken: _omit, ...safeResolved } = resolved;
+          await setDoc(
+            doc(activeDb, 'settings', docId),
+            cleanFirestoreData({ ...safeResolved, complexId: effectiveComplexId }),
+            { merge: true }
+          );
+        } catch {}
+      }
+    }
+
+    return resolved;
   }
 
-  // Save Google OAuth Configuration strictly scoped to the specified or active Complex (without storing raw access tokens)
+  // Save Google OAuth / Library Link Configuration strictly scoped to the specified or active Complex (without storing raw access tokens)
   static async saveGoogleOAuthConfig(config: GoogleOAuthConfig, complexId?: string): Promise<void> {
     const effectiveComplexId = (complexId || config.complexId || this.activeComplexId || 'default-complex').trim();
     const docId = this.getComplexGoogleOAuthDocId(effectiveComplexId);
     const { accessToken: _omitAccessToken, ...safeConfig } = config;
+    const payload = cleanFirestoreData({
+      ...safeConfig,
+      complexId: effectiveComplexId,
+      isLinked: Boolean(safeConfig.isLinked),
+      savedInCloud: true,
+      updatedAt: new Date().toISOString()
+    });
+
+    const activeDb = this.getActiveDb();
+    const centralDb = this.getCentralDb();
+
     try {
-      await setDoc(
-        doc(this.getActiveDb(), 'settings', docId),
-        cleanFirestoreData({
-          ...safeConfig,
-          complexId: effectiveComplexId,
+      await setDoc(doc(activeDb, 'settings', docId), payload, { merge: true });
+      if (centralDb !== activeDb) {
+        await setDoc(doc(centralDb, 'settings', docId), payload, { merge: true }).catch(() => {});
+      }
+      if (effectiveComplexId !== 'default-complex') {
+        const compPatch = cleanFirestoreData({
+          googleWorkspaceConfig: payload,
           updatedAt: new Date().toISOString()
-        }),
-        { merge: true }
-      );
-      emitCloudSyncEvent('synced', 'تم تحديث ربط Google سحابياً ✓', 'google_oauth');
+        });
+        await updateDoc(doc(centralDb, 'complexes', effectiveComplexId), compPatch).catch(() => {});
+        if (activeDb !== centralDb) {
+          await updateDoc(doc(activeDb, 'complexes', effectiveComplexId), compPatch).catch(() => {});
+        }
+      }
+      emitCloudSyncEvent('synced', 'تم حفظ ربط المكتبة في السحابة ✓', 'google_oauth');
     } catch (e) {
       handleFirestoreError(e, OperationType.WRITE, `settings/${docId}`);
       throw e;
@@ -6753,18 +6858,29 @@ export class OmranDataService {
   ): () => void {
     const effectiveComplexId = (complexId || this.activeComplexId || 'default-complex').trim();
     const docId = this.getComplexGoogleOAuthDocId(effectiveComplexId);
+    const activeDb = this.getActiveDb();
     try {
       const notify = createSnapshotSyncNotifier('إعدادات الربط السحابي');
-      return onSnapshot(doc(this.getActiveDb(), 'settings', docId), snap => {
+      return onSnapshot(doc(activeDb, 'settings', docId), async snap => {
         if (snap.exists()) {
           const data = snap.data() as GoogleOAuthConfig;
           if (data.complexId && data.complexId !== effectiveComplexId) {
             callback({ isLinked: false, complexId: effectiveComplexId });
             return;
           }
+          if (!data.isLinked && !data.disconnectedAt) {
+            const fallback = await this.loadGoogleOAuthConfig(effectiveComplexId).catch(() => null);
+            if (fallback?.isLinked) {
+              callback(fallback);
+              notify(snap);
+              return;
+            }
+          }
           callback({ ...data, complexId: effectiveComplexId });
         } else {
-          callback({ isLinked: false, complexId: effectiveComplexId });
+          // Check centralDb / complex doc before emitting unlinked
+          const fallback = await this.loadGoogleOAuthConfig(effectiveComplexId).catch(() => null);
+          callback(fallback && fallback.isLinked ? fallback : { isLinked: false, complexId: effectiveComplexId });
         }
         notify(snap);
       }, err => {

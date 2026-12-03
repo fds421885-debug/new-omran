@@ -85,6 +85,8 @@ export interface QuranComplex {
     isConfigured?: boolean;
     updatedAt?: string;
   };
+  // حفظ ربط المكتبة السحابية وحساب Google للمجمع بشكل دائم
+  googleWorkspaceConfig?: GoogleOAuthConfig;
 }
 
 export interface ComplexPlanScheduleConfig {
@@ -1566,6 +1568,9 @@ export interface GoogleOAuthConfig {
   photoURL?: string | null;
   connectedAt?: string;
   isLinked: boolean;
+  linkMode?: 'google' | 'url';
+  customLibraryUrl?: string;
+  disconnectedAt?: string;
   lastSyncAt?: string;
   accessToken?: string;
   savedInCloud?: boolean;
@@ -2029,6 +2034,7 @@ export interface LibraryDocument {
   description?: string;
   summaryText?: string;
   tags?: string[];
+  pendingDriveSync?: boolean;
 }
 
 // =========================================================================

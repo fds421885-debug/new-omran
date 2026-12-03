@@ -437,6 +437,7 @@ export function encodeEmailForGmail(
 }
 
 const LOCAL_OAUTH_META_PREFIX = 'omran_google_oauth_meta_v3_';
+const SESSION_TOKEN_PREFIX = 'omran_google_session_token_v1_';
 const inMemoryTokensByComplex = new Map<string, { accessToken: string; expiresAt: number }>();
 const inMemoryConfigsByComplex = new Map<string, GoogleOAuthConfig>();
 
@@ -447,6 +448,16 @@ export const DRIVE_SECTION_NAMES: Record<LibraryDriveSection, string> = {
   reports: 'التقارير الدورية',
   general: 'ملفات عامة'
 };
+
+export function extractGoogleDriveFolderId(rawUrl: string): string | undefined {
+  const clean = (rawUrl || '').trim();
+  if (!clean) return undefined;
+  const folderMatch = clean.match(/\/folders\/([a-zA-Z0-9_-]{10,})/);
+  if (folderMatch?.[1]) return folderMatch[1];
+  const idMatch = clean.match(/[?&]id=([a-zA-Z0-9_-]{10,})/);
+  if (idMatch?.[1]) return idMatch[1];
+  return undefined;
+}
 
 export class GoogleWorkspaceService {
   static resolveComplexKey(complexId?: string | null): string {
@@ -459,6 +470,11 @@ export class GoogleWorkspaceService {
     return `${LOCAL_OAUTH_META_PREFIX}${safe || 'default_complex'}`;
   }
 
+  private static getSessionTokenKey(complexKey: string): string {
+    const safe = complexKey.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 90);
+    return `${SESSION_TOKEN_PREFIX}${safe || 'default_complex'}`;
+  }
+
   private static sanitizeConfigMetadata(config: GoogleOAuthConfig, complexKey: string): GoogleOAuthConfig {
     const { accessToken: _omitToken, ...rest } = config;
     return {
@@ -468,37 +484,91 @@ export class GoogleWorkspaceService {
     };
   }
 
+  private static writeLocalMeta(complexKey: string, cfg: GoogleOAuthConfig): void {
+    try {
+      if (typeof window !== 'undefined') {
+        localStorage.setItem(this.getLocalMetaKey(complexKey), JSON.stringify(cfg));
+      }
+    } catch {
+      // Ignore local storage quota errors
+    }
+  }
+
+  static getSyncCachedConfig(complexId?: string | null): GoogleOAuthConfig | null {
+    const complexKey = this.resolveComplexKey(complexId);
+    const mem = inMemoryConfigsByComplex.get(complexKey);
+    if (mem) return { ...mem, complexId: complexKey };
+    try {
+      if (typeof window !== 'undefined') {
+        const stored = localStorage.getItem(this.getLocalMetaKey(complexKey));
+        if (stored) {
+          const parsed = JSON.parse(stored) as GoogleOAuthConfig;
+          if (!parsed.complexId || parsed.complexId === complexKey) {
+            return this.sanitizeConfigMetadata(parsed, complexKey);
+          }
+        }
+      }
+    } catch {}
+    return null;
+  }
+
   static getCachedAccessToken(complexId?: string | null): string | null {
     const complexKey = this.resolveComplexKey(complexId);
-    const entry = inMemoryTokensByComplex.get(complexKey);
+    let entry = inMemoryTokensByComplex.get(complexKey);
+    if (!entry && typeof window !== 'undefined') {
+      try {
+        const raw = sessionStorage.getItem(this.getSessionTokenKey(complexKey));
+        if (raw) {
+          const parsed = JSON.parse(raw) as { accessToken?: string; expiresAt?: number };
+          if (parsed?.accessToken && (!parsed.expiresAt || Date.now() < parsed.expiresAt)) {
+            entry = { accessToken: parsed.accessToken, expiresAt: parsed.expiresAt || Date.now() + 3000 * 1000 };
+            inMemoryTokensByComplex.set(complexKey, entry);
+          } else {
+            sessionStorage.removeItem(this.getSessionTokenKey(complexKey));
+          }
+        }
+      } catch {}
+    }
     if (!entry) return null;
     if (entry.expiresAt && Date.now() >= entry.expiresAt) {
       inMemoryTokensByComplex.delete(complexKey);
+      if (typeof window !== 'undefined') {
+        try { sessionStorage.removeItem(this.getSessionTokenKey(complexKey)); } catch {}
+      }
       return null;
     }
     return entry.accessToken;
   }
 
-  static setCachedAccessToken(token: string | null, complexId?: string | null) {
+  static setCachedAccessToken(token: string | null, complexId?: string | null, customExpiresAt?: number) {
     const complexKey = this.resolveComplexKey(complexId);
     if (token) {
-      inMemoryTokensByComplex.set(complexKey, {
-        accessToken: token,
-        expiresAt: Date.now() + 3500 * 1000
-      });
+      const expiresAt = customExpiresAt || Date.now() + 3500 * 1000;
+      const entry = { accessToken: token, expiresAt };
+      inMemoryTokensByComplex.set(complexKey, entry);
+      if (typeof window !== 'undefined') {
+        try {
+          sessionStorage.setItem(this.getSessionTokenKey(complexKey), JSON.stringify(entry));
+        } catch {}
+      }
     } else {
       inMemoryTokensByComplex.delete(complexKey);
+      if (typeof window !== 'undefined') {
+        try {
+          sessionStorage.removeItem(this.getSessionTokenKey(complexKey));
+        } catch {}
+      }
     }
   }
 
-  // Load persistent Google Account metadata strictly scoped to the given Complex (never shares across complexes)
+  // Load persistent Google Account / Library link metadata strictly scoped to the given Complex (resilient across DBs & reloads)
   static async loadGoogleAuthConfig(complexId?: string | null, forceCloud = false): Promise<GoogleOAuthConfig> {
     const complexKey = this.resolveComplexKey(complexId);
 
-    // 1. Check in-memory cache for this specific complex
+    // 1. Check in-memory cache ONLY when confirmed linked or explicitly disconnected
     if (!forceCloud) {
       const memConfig = inMemoryConfigsByComplex.get(complexKey);
-      if (memConfig) {
+      if (memConfig && (memConfig.isLinked || memConfig.disconnectedAt)) {
         return {
           ...memConfig,
           complexId: complexKey
@@ -522,52 +592,56 @@ export class GoogleWorkspaceService {
       console.warn('Could not read complex google auth metadata from localStorage:', e);
     }
 
-    // 3. Check Firestore cloud database strictly under settings/google_oauth_${complexKey}
+    // 3. Check Firestore cloud database across activeDb, centralDb, and complex doc
     try {
-      const activeDb = OmranDataService.getActiveDb();
-      const docId = OmranDataService.getComplexGoogleOAuthDocId(complexKey);
-      const snap = await getDoc(doc(activeDb, 'settings', docId));
-      if (snap.exists()) {
-        const rawCloud = snap.data() as GoogleOAuthConfig;
-        if (!rawCloud.complexId || rawCloud.complexId === complexKey) {
+      const rawCloud = await OmranDataService.loadGoogleOAuthConfig(complexKey);
+      if (rawCloud) {
+        if (rawCloud.isLinked) {
           const cleanCloud = this.sanitizeConfigMetadata(rawCloud, complexKey);
           inMemoryConfigsByComplex.set(complexKey, cleanCloud);
-          try {
-            if (typeof window !== 'undefined') {
-              localStorage.setItem(this.getLocalMetaKey(complexKey), JSON.stringify(cleanCloud));
-            }
-          } catch {
-            // Ignore local storage quota errors
-          }
+          this.writeLocalMeta(complexKey, cleanCloud);
           return cleanCloud;
+        }
+        if (rawCloud.disconnectedAt) {
+          const cleanDisc = this.sanitizeConfigMetadata(rawCloud, complexKey);
+          const discMs = Date.parse(rawCloud.disconnectedAt) || 0;
+          const localLinkedMs = localConfig?.isLinked
+            ? Math.max(Date.parse(localConfig.connectedAt || '') || 0, Date.parse(localConfig.lastSyncAt || '') || 0)
+            : 0;
+          if (localConfig?.isLinked && localLinkedMs > discMs) {
+            inMemoryConfigsByComplex.set(complexKey, localConfig);
+            await OmranDataService.saveGoogleOAuthConfig(localConfig, complexKey).catch(() => {});
+            return localConfig;
+          }
+          inMemoryConfigsByComplex.set(complexKey, cleanDisc);
+          this.writeLocalMeta(complexKey, cleanDisc);
+          return cleanDisc;
         }
       }
     } catch (e) {
       console.warn('Could not load complex google auth config from Firestore:', e);
     }
 
-    if (localConfig) {
+    // 4. Resilience fallback: if localStorage recorded an active link that wasn't synced yet, preserve and self-heal to Firestore
+    if (localConfig?.isLinked) {
       inMemoryConfigsByComplex.set(complexKey, localConfig);
+      OmranDataService.saveGoogleOAuthConfig(localConfig, complexKey).catch(() => {});
       return localConfig;
     }
 
-    const unlinked: GoogleOAuthConfig = { isLinked: false, complexId: complexKey };
-    inMemoryConfigsByComplex.set(complexKey, unlinked);
-    return unlinked;
+    // Do NOT cache an unlinked fallback from transient/empty reads so future checks re-verify Firestore cleanly
+    return { isLinked: false, complexId: complexKey };
   }
 
-  // Save persistent Google Account metadata strictly for a single Complex (accessToken stays strictly in RAM)
+  // Save persistent Google Account / Library link metadata strictly for a single Complex (accessToken never leaves RAM/sessionStorage)
   static async saveGoogleAuthConfig(config: GoogleOAuthConfig, complexId?: string | null): Promise<void> {
     const complexKey = this.resolveComplexKey(complexId || config.complexId);
     const expiresAt = config.expiresAt || Date.now() + 3500 * 1000;
 
     if (config.accessToken) {
-      inMemoryTokensByComplex.set(complexKey, {
-        accessToken: config.accessToken,
-        expiresAt
-      });
+      this.setCachedAccessToken(config.accessToken, complexKey, expiresAt);
     } else if (!config.isLinked) {
-      inMemoryTokensByComplex.delete(complexKey);
+      this.setCachedAccessToken(null, complexKey);
     }
 
     const metadataToPersist: GoogleOAuthConfig = this.sanitizeConfigMetadata(
@@ -581,29 +655,62 @@ export class GoogleWorkspaceService {
       complexKey
     );
 
-    inMemoryConfigsByComplex.set(complexKey, metadataToPersist);
-
-    try {
-      if (typeof window !== 'undefined') {
-        localStorage.setItem(this.getLocalMetaKey(complexKey), JSON.stringify(metadataToPersist));
-      }
-    } catch (e) {
-      console.warn('Could not save complex google metadata to localStorage:', e);
+    if (metadataToPersist.isLinked || metadataToPersist.disconnectedAt) {
+      inMemoryConfigsByComplex.set(complexKey, metadataToPersist);
+    } else {
+      inMemoryConfigsByComplex.delete(complexKey);
     }
 
+    this.writeLocalMeta(complexKey, metadataToPersist);
+
     try {
-      const activeDb = OmranDataService.getActiveDb();
-      const docId = OmranDataService.getComplexGoogleOAuthDocId(complexKey);
-      const cleanFirestoreDoc = JSON.parse(
-        JSON.stringify({
-          ...metadataToPersist,
-          updatedAt: new Date().toISOString()
-        })
-      );
-      await setDoc(doc(activeDb, 'settings', docId), cleanFirestoreDoc);
+      await OmranDataService.saveGoogleOAuthConfig(metadataToPersist, complexKey);
     } catch (e) {
       console.warn('Could not save complex google auth config to Firestore:', e);
     }
+  }
+
+  // Link Library directly using a Google Drive Folder URL or external library link (saved permanently in Firestore)
+  static async linkLibraryByUrl(
+    rawUrl: string,
+    complexId?: string | null,
+    complexName?: string
+  ): Promise<GoogleOAuthConfig> {
+    const trimmed = (rawUrl || '').trim();
+    if (!trimmed) {
+      throw new Error('يرجى إدخال رابط المكتبة أو رابط مجلد Google Drive أولاً.');
+    }
+    const normalizedUrl = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+    try {
+      new URL(normalizedUrl);
+    } catch {
+      throw new Error('الرابط المُدخل غير صالح. يرجى إدخال رابط يبدأ بـ https://');
+    }
+
+    const complexKey = this.resolveComplexKey(complexId);
+    const prevConfig = await this.loadGoogleAuthConfig(complexKey).catch(() => ({ isLinked: false } as GoogleOAuthConfig));
+    const extractedFolderId = extractGoogleDriveFolderId(normalizedUrl) || prevConfig.driveRootFolderId;
+    const nowIso = new Date().toISOString();
+
+    const nextConfig: GoogleOAuthConfig = {
+      complexId: complexKey,
+      complexName: complexName || prevConfig.complexName,
+      connectedEmail: prevConfig.connectedEmail,
+      connectedAt: prevConfig.connectedAt || nowIso,
+      isLinked: true,
+      linkMode: 'url',
+      customLibraryUrl: normalizedUrl,
+      disconnectedAt: undefined,
+      lastSyncAt: nowIso,
+      savedInCloud: true,
+      driveRootFolderId: extractedFolderId,
+      driveRootFolderName: prevConfig.driveRootFolderName || (complexName ? `مكتبة ${complexName}` : 'مكتبة المجمع'),
+      driveRootFolderUrl: normalizedUrl,
+      driveSectionFolders: prevConfig.driveSectionFolders
+    };
+
+    await this.saveGoogleAuthConfig(nextConfig, complexKey);
+    return this.sanitizeConfigMetadata(nextConfig, complexKey);
   }
 
   // Silent Background Token Refresh strictly for the given Complex's connected Google email
@@ -625,10 +732,7 @@ export class GoogleWorkspaceService {
 
       if (refreshRes?.accessToken) {
         const expiresAt = Date.now() + 3500 * 1000;
-        inMemoryTokensByComplex.set(complexKey, {
-          accessToken: refreshRes.accessToken,
-          expiresAt
-        });
+        this.setCachedAccessToken(refreshRes.accessToken, complexKey, expiresAt);
         await this.saveGoogleAuthConfig(
           {
             ...config,
@@ -647,21 +751,18 @@ export class GoogleWorkspaceService {
     return null;
   }
 
-  // Retrieve valid access token strictly for the specified Complex from RAM or GIS silent refresh
+  // Retrieve valid access token strictly for the specified Complex from RAM / sessionStorage or GIS silent refresh
   static async getValidAccessToken(complexId?: string | null): Promise<string | null> {
     const complexKey = this.resolveComplexKey(complexId);
     const config = await this.loadGoogleAuthConfig(complexKey);
     if (!config.isLinked) {
-      inMemoryTokensByComplex.delete(complexKey);
+      this.setCachedAccessToken(null, complexKey);
       return null;
     }
 
-    const cached = inMemoryTokensByComplex.get(complexKey);
-    if (cached && cached.accessToken) {
-      if (Date.now() < cached.expiresAt) {
-        return cached.accessToken;
-      }
-      inMemoryTokensByComplex.delete(complexKey);
+    const cachedToken = this.getCachedAccessToken(complexKey);
+    if (cachedToken) {
+      return cachedToken;
     }
 
     if (config.connectedEmail) {
@@ -1603,7 +1704,7 @@ export class GoogleWorkspaceService {
     }
 
     const expiresAt = Date.now() + 3500 * 1000;
-    inMemoryTokensByComplex.set(complexKey, { accessToken: linkedToken, expiresAt });
+    this.setCachedAccessToken(linkedToken, complexKey, expiresAt);
 
     // Check if switching Google accounts on the same complex — if email changed, reset cached folder IDs so folders are created in the new Google Drive
     const prevConfig = await this.loadGoogleAuthConfig(complexKey);
@@ -1617,6 +1718,9 @@ export class GoogleWorkspaceService {
       connectedEmail: linkedEmail,
       connectedAt: new Date().toISOString(),
       isLinked: true,
+      linkMode: 'google',
+      customLibraryUrl: undefined,
+      disconnectedAt: undefined,
       lastSyncAt: new Date().toISOString(),
       accessToken: linkedToken,
       savedInCloud: true,
@@ -1629,7 +1733,7 @@ export class GoogleWorkspaceService {
 
     await this.saveGoogleAuthConfig(nextConfig, complexKey);
 
-    // Immediately initialize / verify Complex Library folders on Google Drive
+    // Immediately initialize / verify Complex Library folders on Google Drive and persist folder links
     try {
       const folderSetup = await this.ensureComplexLibraryFolders(complexKey, complexName, linkedToken);
       nextConfig = {
@@ -1639,6 +1743,7 @@ export class GoogleWorkspaceService {
         driveRootFolderUrl: folderSetup.rootFolder.webViewLink,
         driveSectionFolders: folderSetup.sectionFolders
       };
+      await this.saveGoogleAuthConfig(nextConfig, complexKey);
     } catch (driveInitErr) {
       console.warn('Initial Drive Library folder provisioning notice:', driveInitErr);
     }
@@ -1650,12 +1755,16 @@ export class GoogleWorkspaceService {
   // Disconnect Google Account strictly for the specified Complex
   static async disconnectGoogleAccount(complexId?: string | null): Promise<void> {
     const complexKey = this.resolveComplexKey(complexId);
-    inMemoryTokensByComplex.delete(complexKey);
+    this.setCachedAccessToken(null, complexKey);
     inMemoryConfigsByComplex.delete(complexKey);
     const config: GoogleOAuthConfig = {
       complexId: complexKey,
       isLinked: false,
+      linkMode: undefined,
+      customLibraryUrl: undefined,
       connectedEmail: undefined,
+      connectedAt: undefined,
+      disconnectedAt: new Date().toISOString(),
       accessToken: undefined,
       driveRootFolderId: undefined,
       driveRootFolderName: undefined,
@@ -2743,22 +2852,37 @@ export class GoogleWorkspaceService {
     tokenOverride?: string;
   }): Promise<LibraryDocument> {
     const complexKey = this.resolveComplexKey(params.complexId || params.doc.complexId);
+    const section = this.resolveDocSection(params.doc);
     let token = params.tokenOverride || (await this.getValidAccessToken(complexKey));
-    if (!token) {
-      // If complex is marked linked in Firestore, re-authorize interactively with Google to obtain fresh session token
-      const cfg = await this.loadGoogleAuthConfig(complexKey);
-      if (cfg.isLinked) {
-        const relink = await this.linkGoogleAccount(complexKey, params.complexName || cfg.complexName);
-        token = relink.accessToken;
-      }
-    }
+    const cfg = await this.loadGoogleAuthConfig(complexKey, true);
 
-    if (!token) {
+    if (!cfg?.isLinked && !token) {
       throw new Error('LIBRARY_NOT_LINKED');
     }
 
-    const section = this.resolveDocSection(params.doc);
-    const { sectionFolders } = await this.ensureComplexLibraryFolders(complexKey, params.complexName, token);
+    // If Complex is already permanently linked (by URL or saved Google account from a prior session)
+    // and live OAuth token is unavailable without blocking the user with another login popup,
+    // archive the document cleanly into Firestore Library linked to the complex's permanent folder URL.
+    if (!token && cfg.isLinked) {
+      const targetSecMeta = cfg.driveSectionFolders?.[section];
+      const fallbackUrl =
+        params.doc.googleUrl ||
+        targetSecMeta?.webViewLink ||
+        cfg.driveRootFolderUrl ||
+        cfg.customLibraryUrl;
+      return {
+        ...params.doc,
+        complexId: complexKey,
+        sectionCategory: section,
+        driveFolderId: targetSecMeta?.id || cfg.driveRootFolderId,
+        driveFolderName: targetSecMeta?.name || DRIVE_SECTION_NAMES[section],
+        driveWebViewLink: fallbackUrl,
+        googleUrl: fallbackUrl,
+        pendingDriveSync: cfg.linkMode !== 'url'
+      };
+    }
+
+    const { sectionFolders } = await this.ensureComplexLibraryFolders(complexKey, params.complexName, token!);
     const targetFolder = sectionFolders[section] || sectionFolders.general;
 
     // Case 1: Existing Google Form or Google Sheet (already on Google Drive) without binary blob upload
@@ -2898,9 +3022,13 @@ export class GoogleWorkspaceService {
       return { driveDocs: [], config };
     }
 
+    if (config.linkMode === 'url' && !config.connectedEmail) {
+      return { driveDocs: [], config, needsSessionAuth: false };
+    }
+
     const token = await this.getValidAccessToken(complexKey);
     if (!token) {
-      return { driveDocs: [], config, needsSessionAuth: true };
+      return { driveDocs: [], config, needsSessionAuth: Boolean(config.connectedEmail) };
     }
 
     const allSections: LibraryDriveSection[] = ['certificates', 'attendance', 'exams', 'reports', 'general'];

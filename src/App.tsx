@@ -448,7 +448,9 @@ export function App() {
   const [exams, setExams] = useState<Exam[]>([]);
   const [submissions, setSubmissions] = useState<ExamSubmission[]>([]);
   const [leaderboardSettings, setLeaderboardSettings] = useState<LeaderboardSettings | null>(DEFAULT_LEADERBOARD_SETTINGS);
-  const [googleAuthConfig, setGoogleAuthConfig] = useState<GoogleOAuthConfig>({ isLinked: false });
+  const [googleAuthConfig, setGoogleAuthConfig] = useState<GoogleOAuthConfig>(
+    () => GoogleWorkspaceService.getSyncCachedConfig(OmranDataService.getActiveComplexId()) || { isLinked: false }
+  );
   const [recordings, setRecordings] = useState<SurahRecording[]>([]);
   const [recordingsConfig, setRecordingsConfig] = useState<RecordingsConfig>(DEFAULT_RECORDINGS_CONFIG);
   const [certificates, setCertificates] = useState<IssuedCertificate[]>([]);
@@ -928,6 +930,8 @@ export function App() {
         OmranDataService.reconcileAndSyncStudentsWithHalaqahs().catch(() => {});
       }
 
+      const loadComplexId = activeComplexRef.current?.id || OmranDataService.getActiveComplexId();
+
       const [
         loadedStudents,
         loadedAttendance,
@@ -961,13 +965,13 @@ export function App() {
         OmranDataService.loadExams(),
         OmranDataService.loadSubmissions(),
         OmranDataService.loadLeaderboardSettings(),
-        GoogleWorkspaceService.loadGoogleAuthConfig(OmranDataService.getActiveComplexId(), true),
+        GoogleWorkspaceService.loadGoogleAuthConfig(loadComplexId, true),
         OmranDataService.loadRecordings(),
         OmranDataService.loadRecordingsConfig(),
         OmranDataService.loadComplexes(),
         OmranDataService.loadCertificates(),
         OmranDataService.loadListeningLogs(),
-        OmranDataService.loadLibraryDocuments(OmranDataService.getActiveComplexId())
+        OmranDataService.loadLibraryDocuments(loadComplexId)
       ]);
 
       setStudents(loadedStudents);
@@ -982,7 +986,43 @@ export function App() {
       setExams(loadedExams);
       setSubmissions(loadedSubmissions);
       setLeaderboardSettings(loadedLeaderboard);
-      setGoogleAuthConfig(loadedGoogleOAuth);
+
+      const currentTargetCId = activeComplexRef.current?.id || OmranDataService.getActiveComplexId();
+      const loadedComplexKey = loadComplexId || 'default-complex';
+      const currentComplexKey = currentTargetCId || 'default-complex';
+      if (loadedComplexKey === currentComplexKey) {
+        setGoogleAuthConfig(prev => {
+          if (
+            prev.isLinked &&
+            (prev.complexId || 'default-complex') === currentComplexKey &&
+            !loadedGoogleOAuth.isLinked &&
+            !loadedGoogleOAuth.disconnectedAt
+          ) {
+            return prev;
+          }
+          return loadedGoogleOAuth;
+        });
+        setLibraryDocs(loadedLibraryDocs);
+      } else if (currentTargetCId) {
+        GoogleWorkspaceService.loadGoogleAuthConfig(currentTargetCId, true)
+          .then(resolvedCfg => {
+            const latestKey = activeComplexRef.current?.id || OmranDataService.getActiveComplexId() || 'default-complex';
+            if (latestKey !== currentComplexKey) return;
+            setGoogleAuthConfig(prev => {
+              if (
+                prev.isLinked &&
+                (prev.complexId || 'default-complex') === currentComplexKey &&
+                !resolvedCfg.isLinked &&
+                !resolvedCfg.disconnectedAt
+              ) {
+                return prev;
+              }
+              return resolvedCfg;
+            });
+          })
+          .catch(() => {});
+      }
+
       setRecordings(loadedRecordings);
       setRecordingsConfig(loadedRecordingsConfig);
       // Enrich complexes with cloud-persisted planScheduleConfig if not directly attached
@@ -996,7 +1036,6 @@ export function App() {
       setComplexes(enrichedComplexes);
       setCertificates(loadedCertificates);
       setListeningLogs(loadedListeningLogs);
-      setLibraryDocs(loadedLibraryDocs);
 
       const now = new Date();
       const timeStr = `${now.getHours().toString().padStart(2, '0')}:${now.getMinutes().toString().padStart(2, '0')}`;
@@ -1652,9 +1691,12 @@ export function App() {
     const complexId = activeComplex?.id;
     OmranDataService.setActiveComplex(activeComplex);
 
+    const complexKey = complexId || 'default-complex';
+
     if (prevComplexScopedIdRef.current !== complexId) {
       prevComplexScopedIdRef.current = complexId;
-      setGoogleAuthConfig({ isLinked: false, complexId });
+      const syncCached = GoogleWorkspaceService.getSyncCachedConfig(complexId);
+      setGoogleAuthConfig(syncCached || { isLinked: false, complexId });
       setLibraryDocs([]);
     }
 
@@ -1666,6 +1708,38 @@ export function App() {
       }
     };
 
+    const mergeScopedGoogleConfig = (incoming: GoogleOAuthConfig) => {
+      setGoogleAuthConfig(prev => {
+        if (
+          prev.isLinked &&
+          (prev.complexId || 'default-complex') === complexKey &&
+          !incoming.isLinked &&
+          !incoming.disconnectedAt
+        ) {
+          return prev;
+        }
+        if (
+          prev.isLinked === incoming.isLinked &&
+          prev.connectedEmail === incoming.connectedEmail &&
+          prev.complexId === incoming.complexId &&
+          prev.driveRootFolderId === incoming.driveRootFolderId &&
+          prev.customLibraryUrl === incoming.customLibraryUrl &&
+          prev.linkMode === incoming.linkMode
+        ) {
+          return prev;
+        }
+        return incoming;
+      });
+    };
+
+    // Immediately verify authoritative config across activeDb, centralDb, and complex doc
+    GoogleWorkspaceService.loadGoogleAuthConfig(complexId, true)
+      .then(resolvedGoogle => {
+        if (!isMounted) return;
+        mergeScopedGoogleConfig(resolvedGoogle);
+      })
+      .catch(() => {});
+
     const unsubPlanConfig = OmranDataService.subscribePlanScheduleConfig(cfg => {
       if (!isMounted || !cfg) return;
       setComplexes(prev =>
@@ -1676,17 +1750,7 @@ export function App() {
 
     const unsubGoogle = OmranDataService.subscribeGoogleOAuthConfig(newGoogle => {
       if (!isMounted) return;
-      setGoogleAuthConfig(prev => {
-        if (
-          prev.isLinked === newGoogle.isLinked &&
-          prev.connectedEmail === newGoogle.connectedEmail &&
-          prev.complexId === newGoogle.complexId &&
-          prev.driveRootFolderId === newGoogle.driveRootFolderId
-        ) {
-          return prev;
-        }
-        return newGoogle;
-      });
+      mergeScopedGoogleConfig(newGoogle);
       notifyScopedSync();
     }, complexId);
 
@@ -1908,12 +1972,27 @@ export function App() {
           break;
         }
         case 'library': {
+          const resolvedCId =
+            targetComplexId ||
+            activeComplexRef.current?.id ||
+            OmranDataService.getActiveComplexId() ||
+            'default-complex';
           const [docs, gAuth] = await Promise.all([
-            OmranDataService.loadLibraryDocuments(targetComplexId),
-            GoogleWorkspaceService.loadGoogleAuthConfig(targetComplexId, true)
+            OmranDataService.loadLibraryDocuments(resolvedCId),
+            GoogleWorkspaceService.loadGoogleAuthConfig(resolvedCId, true)
           ]);
           setLibraryDocs(docs);
-          setGoogleAuthConfig(gAuth);
+          setGoogleAuthConfig(prev => {
+            if (
+              prev.isLinked &&
+              (prev.complexId || 'default-complex') === resolvedCId &&
+              !gAuth.isLinked &&
+              !gAuth.disconnectedAt
+            ) {
+              return prev;
+            }
+            return gAuth;
+          });
           break;
         }
         case 'settings': {
@@ -3628,13 +3707,24 @@ export function App() {
   };
 
   const handleRefreshGoogleAuth = useCallback(async () => {
-    const cfg = await GoogleWorkspaceService.loadGoogleAuthConfig(activeComplex?.id, true);
+    const resolvedCId = activeComplex?.id || OmranDataService.getActiveComplexId() || 'default-complex';
+    const cfg = await GoogleWorkspaceService.loadGoogleAuthConfig(resolvedCId, true);
     setGoogleAuthConfig(prev => {
+      if (
+        prev.isLinked &&
+        (prev.complexId || 'default-complex') === resolvedCId &&
+        !cfg.isLinked &&
+        !cfg.disconnectedAt
+      ) {
+        return prev;
+      }
       if (
         prev.isLinked === cfg.isLinked &&
         prev.connectedEmail === cfg.connectedEmail &&
         prev.complexId === cfg.complexId &&
-        prev.driveRootFolderId === cfg.driveRootFolderId
+        prev.driveRootFolderId === cfg.driveRootFolderId &&
+        prev.customLibraryUrl === cfg.customLibraryUrl &&
+        prev.linkMode === cfg.linkMode
       ) {
         return prev;
       }
@@ -3699,7 +3789,11 @@ export function App() {
     const currentCfg =
       googleAuthConfig?.complexId === targetComplexId && googleAuthConfig.isLinked
         ? googleAuthConfig
-        : await GoogleWorkspaceService.loadGoogleAuthConfig(targetComplexId);
+        : await GoogleWorkspaceService.loadGoogleAuthConfig(targetComplexId, true);
+
+    if (currentCfg?.isLinked && !googleAuthConfig?.isLinked) {
+      setGoogleAuthConfig(currentCfg);
+    }
 
     if (!currentCfg?.isLinked) {
       setPendingLibrarySave({
@@ -3737,7 +3831,7 @@ export function App() {
     // Notify ONLY this user's Library view to fetch the newly uploaded file from Google Drive
     setLibraryDriveUploadVersion(v => v + 1);
     triggerCloudSyncIndicator(
-      `تم الحفظ في المكتبة و Google Drive داخل مجلد (${enrichedDoc.driveFolderName || 'الأرشيف'}) ✓`
+      `تم الحفظ في المكتبة داخل مجلد (${enrichedDoc.driveFolderName || 'الأرشيف'}) ✓`
     );
   };
 
@@ -3785,6 +3879,52 @@ export function App() {
       setLibraryLinkModalError(
         err?.message || 'تعذر إتمام ربط حساب Google. يرجى المحاولة مرة أخرى والموافقة على أذونات Google Drive.'
       );
+    } finally {
+      setIsLinkingLibraryModal(false);
+    }
+  };
+
+  const handleLinkLibraryByUrl = async (rawUrl: string) => {
+    const targetComplexId = activeComplex?.id || pendingLibrarySave?.docItem.complexId || 'default-complex';
+    const targetComplexName = activeComplex?.name || settings.complexName || 'المجمع القرآني';
+    setIsLinkingLibraryModal(true);
+    setLibraryLinkModalError(null);
+    try {
+      const cfg = await GoogleWorkspaceService.linkLibraryByUrl(rawUrl, targetComplexId, targetComplexName);
+      setGoogleAuthConfig(cfg);
+
+      if (pendingLibrarySave) {
+        const enrichedDoc = await GoogleWorkspaceService.uploadLibraryDocumentToComplexDrive({
+          doc: { ...pendingLibrarySave.docItem, complexId: targetComplexId },
+          blob: pendingLibrarySave.blob,
+          htmlContent: pendingLibrarySave.htmlContent || pendingLibrarySave.docItem.htmlContent,
+          mimeType: pendingLibrarySave.mimeType,
+          fileExtension: pendingLibrarySave.fileExtension,
+          complexId: targetComplexId,
+          complexName: targetComplexName
+        });
+
+        setLibraryDocs(prev => [
+          enrichedDoc,
+          ...prev.filter(
+            d =>
+              d.id !== enrichedDoc.id &&
+              (!enrichedDoc.driveFileId || d.driveFileId !== enrichedDoc.driveFileId)
+          )
+        ]);
+        await OmranDataService.saveLibraryDocument(enrichedDoc);
+        setLibraryDriveUploadVersion(v => v + 1);
+        triggerCloudSyncIndicator('تم حفظ رابط المكتبة بشكل دائم وحفظ الملف فيها بنجاح ✓');
+      } else {
+        triggerCloudSyncIndicator('تم ربط المكتبة بالرابط وحفظه بشكل دائم في قاعدة البيانات ✓');
+      }
+
+      setPendingLibrarySave(null);
+      setIsLibraryLinkModalOpen(false);
+    } catch (err: any) {
+      const msg = err?.message || 'تعذر حفظ رابط المكتبة. يرجى التحقق من صحة الرابط والمحاولة مرة أخرى.';
+      setLibraryLinkModalError(msg);
+      throw err;
     } finally {
       setIsLinkingLibraryModal(false);
     }
@@ -5104,6 +5244,7 @@ export function App() {
                 googleAuthConfig={googleAuthConfig}
                 driveUploadVersion={libraryDriveUploadVersion}
                 onRefreshGoogleAuth={handleRefreshGoogleAuth}
+                onLinkByUrl={handleLinkLibraryByUrl}
                 onSaveDocument={handleSaveLibraryDoc}
                 onDeleteDocument={handleDeleteLibraryDoc}
                 initialHighlightId={navMeta?.highlightId || navMeta?.itemId}
@@ -5373,6 +5514,7 @@ export function App() {
           }
         }}
         onLinkAndSaveNow={handleLinkAndCompletePendingSave}
+        onLinkByUrl={handleLinkLibraryByUrl}
         onNavigateToLibrary={() => {
           setIsLibraryLinkModalOpen(false);
           setLibraryLinkModalError(null);
