@@ -46,7 +46,7 @@ import {
 import { QURAN_SURAHS, getSurahInfo } from '../../data/quranData';
 import { OmranDataService, requestCloudSyncRefresh } from '../../lib/firebase';
 import { triggerComplexThemePulse } from '../../utils/highlightHelper';
-import { darkenHex, lightenHex, getContrastTextColor } from '../../lib/themeUtils';
+import { resolveLightTheme } from '../../lib/themeUtils';
 import jsPDF from 'jspdf';
 
 interface CertificatesTabProps {
@@ -186,18 +186,26 @@ export const CertificatesTab: React.FC<CertificatesTabProps> = ({
   // Navigation Sub-Tabs ('issue' | 'archive' | 'builder' | 'templates')
   const [activeSubTab, setActiveSubTab] = useState<'issue' | 'archive' | 'builder' | 'templates'>('issue');
 
-  const themePrimary = activeComplex?.theme?.primaryColor || '#131f24';
-  const themeSecondary = activeComplex?.theme?.secondaryColor || '#1b2e35';
-  const themeCard = activeComplex?.theme?.cardColor || activeComplex?.theme?.surfaceColor || '#203843';
-  const themeBg = activeComplex?.theme?.backgroundColor || '#131f24';
-  const themeAccent = activeComplex?.theme?.accentColor || '#ffc800';
-  const themeAccentShadow = darkenHex(themeAccent, 0.28);
-  const themeCardShadow = darkenHex(themeCard, 0.35);
-  const themeBorder = lightenHex(themeCard, 0.18);
-  const themeBorderBottom = darkenHex(themeCard, 0.35);
-  const themeText = activeComplex?.theme?.textColor || '#ffffff';
-  const themeSubtext = activeComplex?.theme?.subtextColor || lightenHex(themeAccent, 0.25);
-  const themeContrastText = getContrastTextColor(themeAccent);
+  const resolvedTheme = useMemo(
+    () => resolveLightTheme(activeComplex?.theme),
+    [activeComplex?.theme]
+  );
+  const themePrimary = resolvedTheme.primary;
+  const themeSecondary = resolvedTheme.secondary;
+  const themeCard = resolvedTheme.card;
+  const themeBg = resolvedTheme.bg;
+  const themeAccent = resolvedTheme.accent;
+  const themeAccentShadow = resolvedTheme.accentShadow;
+  const themeAccentSoft = resolvedTheme.accentSoft;
+  const themeAccentSoftBorder = resolvedTheme.accentSoftBorder;
+  const themeAccentInk = resolvedTheme.accentInk;
+  const themeCardShadow = resolvedTheme.cardShadow;
+  const themeBorder = resolvedTheme.border;
+  const themeBorderBottom = resolvedTheme.cardShadow;
+  const themeText = resolvedTheme.text;
+  const themeSubtext = resolvedTheme.subtext;
+  const themeInputBg = resolvedTheme.inputBg;
+  const themeContrastText = resolvedTheme.accentText;
 
   useEffect(() => {
     if (initialHighlightId) {
@@ -525,15 +533,15 @@ export const CertificatesTab: React.FC<CertificatesTabProps> = ({
   const activeTemplate = useMemo(() => {
     const ready = READY_MADE_TEMPLATES.find(t => t.id === selectedTemplateId);
     if (ready) {
-      if (ready.id === 'platform_emerald_royal' && activeComplex?.theme) {
+      if (ready.id === 'platform_emerald_royal') {
         return {
           type: 'ready' as const,
           data: {
             ...ready,
-            name: `قالب هوية وثيم ${activeComplex.name || 'المجمع'}`,
-            subtitle: `مستوحى مباشرة من الهوية المعتمدة وألوان ${activeComplex.name || 'المجمع'}`,
-            accentColor: activeComplex.theme.accentColor || ready.accentColor,
-            textColor: activeComplex.theme.textColor || ready.textColor
+            name: `قالب هوية وثيم ${activeComplex?.name || 'المجمع'}`,
+            subtitle: `مستوحى مباشرة من الهوية المعتمدة وألوان ${activeComplex?.name || 'المجمع'}`,
+            accentColor: resolvedTheme.accentInk,
+            textColor: resolvedTheme.text
           }
         };
       }
@@ -542,7 +550,7 @@ export const CertificatesTab: React.FC<CertificatesTabProps> = ({
     const custom = customTemplates.find(t => t.id === selectedTemplateId);
     if (custom) return { type: 'custom' as const, data: custom };
     return { type: 'ready' as const, data: READY_MADE_TEMPLATES[0] };
-  }, [selectedTemplateId, customTemplates, activeComplex]);
+  }, [selectedTemplateId, customTemplates, activeComplex, resolvedTheme]);
 
   // Today dates
   const todayArabic = useMemo(() => {
@@ -994,14 +1002,14 @@ export const CertificatesTab: React.FC<CertificatesTabProps> = ({
   <title>شهادة - ${studentName} - ${occasionTitle}</title>
   <link href="https://fonts.googleapis.com/css2?family=Amiri:wght@700&family=Cairo:wght@600;700;800;900&display=swap" rel="stylesheet" />
 </head>
-<body style="font-family:'Cairo',sans-serif;background:#022c22;margin:0;padding:32px;direction:rtl;">
-  <div style="max-width:920px;margin:0 auto;background:linear-gradient(135deg,#022c22,#064e3b,#022c22);border:8px double #fbbf24;border-radius:28px;padding:48px 36px;text-align:center;color:#ffffff;">
-    <div style="font-family:'Amiri',serif;font-size:26px;color:#fbbf24;font-weight:700;">بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ</div>
-    <h1 style="font-size:38px;color:#fbbf24;margin:18px 0 10px;font-weight:900;">شَهَادَةُ تَمَيُّزٍ وَإِتْقَانٍ قُرْآنِيٍّ</h1>
-    <p style="font-size:18px;color:#e2e8f0;margin:14px 0;">يَسُرُّ إِدَارَةَ الحِلْقَةِ أَنْ تَمْنَحَ هذِهِ الشَّهَادَةَ المُبَارَكَةَ لِلطَّالِبِ النَّجِيبِ:</p>
-    <div style="font-family:'Amiri',serif;font-size:46px;color:#fbbf24;font-weight:700;margin:16px 0;">${studentName}</div>
-    <p style="font-size:19px;color:#ffffff;max-width:680px;margin:14px auto;line-height:1.8;">${occasionBody}</p>
-    <div style="margin-top:26px;padding-top:18px;border-top:1px solid rgba(251,191,36,0.35);font-size:15px;color:#a7f3d0;font-weight:700;">
+<body style="font-family:'Cairo',sans-serif;background:${themeBg};margin:0;padding:32px;direction:rtl;">
+  <div style="max-width:920px;margin:0 auto;background:linear-gradient(135deg,${themeCard},${themeSecondary},${themeCard});border:8px double ${themeAccent};border-radius:28px;padding:48px 36px;text-align:center;color:${themeText};">
+    <div style="font-family:'Amiri',serif;font-size:26px;color:${themeAccentInk};font-weight:700;">بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ</div>
+    <h1 style="font-size:38px;color:${themeAccentInk};margin:18px 0 10px;font-weight:900;">شَهَادَةُ تَمَيُّزٍ وَإِتْقَانٍ قُرْآنِيٍّ</h1>
+    <p style="font-size:18px;color:${themeSubtext};margin:14px 0;">يَسُرُّ إِدَارَةَ الحِلْقَةِ أَنْ تَمْنَحَ هذِهِ الشَّهَادَةَ المُبَارَكَةَ لِلطَّالِبِ النَّجِيبِ:</p>
+    <div style="font-family:'Amiri',serif;font-size:46px;color:${themeAccentInk};font-weight:700;margin:16px 0;">${studentName}</div>
+    <p style="font-size:19px;color:${themeText};max-width:680px;margin:14px auto;line-height:1.8;">${occasionBody}</p>
+    <div style="margin-top:26px;padding-top:18px;border-top:1px solid ${themeBorder};font-size:15px;color:${themeSubtext};font-weight:700;">
       الحلقة: ${halaqahLabel} • المجمع: ${complexLabel} • تاريخ الإصدار: ${issueDateLabel}
     </div>
   </div>
@@ -1175,19 +1183,14 @@ export const CertificatesTab: React.FC<CertificatesTabProps> = ({
     } else {
       // Ready-made platform certificate
       const isEmeraldTheme = activeTemplate.data.id === 'platform_emerald_royal';
-      const cTheme = activeComplex?.theme;
       const certAccentColor = activeTemplate.data.accentColor || '#fbbf24';
       const certTextColor = activeTemplate.data.textColor || '#ffffff';
 
       const grad = ctx.createLinearGradient(0, 0, width, height);
-      if (isEmeraldTheme && cTheme) {
-        grad.addColorStop(0, cTheme.primaryColor || '#022c22');
-        grad.addColorStop(0.5, cTheme.secondaryColor || '#064e3b');
-        grad.addColorStop(1, cTheme.primaryColor || '#022c22');
-      } else if (isEmeraldTheme) {
-        grad.addColorStop(0, '#022c22');
-        grad.addColorStop(0.5, '#064e3b');
-        grad.addColorStop(1, '#022c22');
+      if (isEmeraldTheme) {
+        grad.addColorStop(0, resolvedTheme.card);
+        grad.addColorStop(0.5, resolvedTheme.secondary);
+        grad.addColorStop(1, resolvedTheme.card);
       } else if (activeTemplate.data.id === 'platform_imperial_gold') {
         grad.addColorStop(0, '#fffdf5');
         grad.addColorStop(0.5, '#fef9c3');
@@ -1530,33 +1533,69 @@ ${occasionText}
       {/* --------------------------------------------------------------------- */}
       {/* Top Banner & Sub-Tabs Navigation                                      */}
       {/* --------------------------------------------------------------------- */}
-      <div className="bg-gradient-to-r from-[#064e3b] via-[#022c22] to-[#064e3b] p-6 rounded-3xl border border-[#fbbf24]/40 shadow-xl flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2 text-xs font-bold text-amber-300 mb-1">
-            <Award className="w-4 h-4 text-[#fbbf24]" />
-            <span>نظام الشهادات والأوسمة القرآنية الرسمية</span>
+      <div
+        className="duo-card-white p-5 sm:p-6 rounded-[32px] border-2 border-b-4 shadow-xl flex flex-col md:flex-row items-start md:items-center justify-between gap-4 transition-all"
+        style={{
+          backgroundColor: themeCard,
+          borderColor: themeBorder,
+          borderBottomColor: themeBorderBottom
+        }}
+      >
+        <div className="flex items-center gap-3.5">
+          <div
+            className="w-12 h-12 rounded-2xl border-2 border-b-4 flex items-center justify-center font-black text-xl shadow-lg shrink-0"
+            style={{
+              backgroundColor: themeAccent,
+              borderColor: themeAccent,
+              borderBottomColor: themeAccentShadow,
+              color: themeContrastText
+            }}
+          >
+            <Award className="w-6 h-6" />
           </div>
-          <h2 className="text-xl sm:text-2xl font-black text-white font-heading">
-            إصدار وتصميم شهادات التميز والإتقان القرآني
-          </h2>
-          <p className="text-xs text-[#86efac]/90 mt-1 max-w-2xl leading-relaxed">
-            استخراج شهادات الشكر، إتمام الأجزاء، حفظ السور، والاختبارات القرآنية بنماذج رسمية فاخرة أو رفع وتخصيص نماذج المجمع الخاصة بكل سهولة.
-          </p>
+          <div>
+            <div className="flex items-center gap-2 text-xs font-extrabold mb-1" style={{ color: themeAccentInk }}>
+              <span>نظام الشهادات والأوسمة القرآنية الرسمية</span>
+            </div>
+            <h2 className="text-xl sm:text-2xl font-black font-heading" style={{ color: themeText }}>
+              إصدار وتصميم شهادات التميز والإتقان القرآني
+            </h2>
+            <p className="text-xs mt-1 max-w-2xl leading-relaxed font-bold" style={{ color: themeSubtext }}>
+              استخراج شهادات الشكر، إتمام الأجزاء، حفظ السور، والاختبارات القرآنية بنماذج رسمية فاخرة أو رفع وتخصيص نماذج المجمع الخاصة بكل سهولة.
+            </p>
+          </div>
         </div>
 
         {/* Sub-Tabs Switcher */}
-        <div className="flex items-center gap-1.5 bg-[#022c22] p-1.5 rounded-2xl border border-[#065f46] shrink-0 flex-wrap">
+        <div
+          className="flex items-center gap-1.5 p-1.5 rounded-2xl border-2 shrink-0 flex-wrap"
+          style={{
+            backgroundColor: themeBg,
+            borderColor: themeBorder
+          }}
+        >
           <button
             type="button"
             onClick={() => {
               setActiveSubTab('issue');
               requestCloudSyncRefresh('certificates', 'جاري التحقق من بيانات الشهادات والطلاب سحابياً...');
             }}
-            className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
+            className="px-3.5 py-2 rounded-xl text-xs font-black flex items-center gap-1.5 border-2 border-b-4 transition-all cursor-pointer active:translate-y-0.5"
+            style={
               activeSubTab === 'issue'
-                ? 'bg-[#fbbf24] text-[#064e3b] font-black shadow-md'
-                : 'text-[#86efac] hover:text-white hover:bg-[#064e3b]/50'
-            }`}
+                ? {
+                    backgroundColor: themeAccent,
+                    color: themeContrastText,
+                    borderColor: themeAccent,
+                    borderBottomColor: themeAccentShadow
+                  }
+                : {
+                    backgroundColor: 'transparent',
+                    color: themeSubtext,
+                    borderColor: 'transparent',
+                    borderBottomColor: 'transparent'
+                  }
+            }
           >
             <Award className="w-4 h-4" />
             <span>إصدار الشهادات</span>
@@ -1568,11 +1607,22 @@ ${occasionText}
               setActiveSubTab('archive');
               requestCloudSyncRefresh('certificates', 'جاري تحديث أرشيف الشهادات من قاعدة البيانات...');
             }}
-            className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
+            className="px-3.5 py-2 rounded-xl text-xs font-black flex items-center gap-1.5 border-2 border-b-4 transition-all cursor-pointer active:translate-y-0.5"
+            style={
               activeSubTab === 'archive'
-                ? 'bg-[#fbbf24] text-[#064e3b] font-black shadow-md'
-                : 'text-[#86efac] hover:text-white hover:bg-[#064e3b]/50'
-            }`}
+                ? {
+                    backgroundColor: themeAccent,
+                    color: themeContrastText,
+                    borderColor: themeAccent,
+                    borderBottomColor: themeAccentShadow
+                  }
+                : {
+                    backgroundColor: 'transparent',
+                    color: themeSubtext,
+                    borderColor: 'transparent',
+                    borderBottomColor: 'transparent'
+                  }
+            }
           >
             <BookmarkCheck className="w-4 h-4" />
             <span>الشهادات المحفوظة ({allCertificates.length})</span>
@@ -1587,11 +1637,22 @@ ${occasionText}
               setActiveSubTab('builder');
               requestCloudSyncRefresh('certificates', 'جاري التحقق من نماذج الشهادات سحابياً...');
             }}
-            className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
+            className="px-3.5 py-2 rounded-xl text-xs font-black flex items-center gap-1.5 border-2 border-b-4 transition-all cursor-pointer active:translate-y-0.5"
+            style={
               activeSubTab === 'builder'
-                ? 'bg-[#fbbf24] text-[#064e3b] font-black shadow-md'
-                : 'text-[#86efac] hover:text-white hover:bg-[#064e3b]/50'
-            }`}
+                ? {
+                    backgroundColor: themeAccent,
+                    color: themeContrastText,
+                    borderColor: themeAccent,
+                    borderBottomColor: themeAccentShadow
+                  }
+                : {
+                    backgroundColor: 'transparent',
+                    color: themeSubtext,
+                    borderColor: 'transparent',
+                    borderBottomColor: 'transparent'
+                  }
+            }
           >
             <Sliders className="w-4 h-4" />
             <span>إعداد نموذج مخصص</span>
@@ -1603,11 +1664,22 @@ ${occasionText}
               setActiveSubTab('templates');
               requestCloudSyncRefresh('certificates', 'جاري تحديث قوالب الشهادات من السحابة...');
             }}
-            className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
+            className="px-3.5 py-2 rounded-xl text-xs font-black flex items-center gap-1.5 border-2 border-b-4 transition-all cursor-pointer active:translate-y-0.5"
+            style={
               activeSubTab === 'templates'
-                ? 'bg-[#fbbf24] text-[#064e3b] font-black shadow-md'
-                : 'text-[#86efac] hover:text-white hover:bg-[#064e3b]/50'
-            }`}
+                ? {
+                    backgroundColor: themeAccent,
+                    color: themeContrastText,
+                    borderColor: themeAccent,
+                    borderBottomColor: themeAccentShadow
+                  }
+                : {
+                    backgroundColor: 'transparent',
+                    color: themeSubtext,
+                    borderColor: 'transparent',
+                    borderBottomColor: 'transparent'
+                  }
+            }
           >
             <Layers className="w-4 h-4" />
             <span>نماذجي ({customTemplates.filter(t => !t.isPlatformAiTemplate).length}/5)</span>
@@ -1616,15 +1688,23 @@ ${occasionText}
       </div>
 
       {savedSuccessToast && (
-        <div className="p-4 rounded-2xl bg-gradient-to-r from-emerald-800 to-green-800 text-white border-2 border-emerald-400 text-sm font-bold flex items-center justify-between gap-3 shadow-2xl animate-fade-in">
+        <div
+          className="p-4 rounded-2xl border-2 border-b-4 text-sm font-black flex items-center justify-between gap-3 shadow-lg animate-fade-in"
+          style={{
+            backgroundColor: themeAccent,
+            color: themeContrastText,
+            borderColor: themeAccent,
+            borderBottomColor: themeAccentShadow
+          }}
+        >
           <div className="flex items-center gap-2.5">
-            <CheckCircle2 className="w-6 h-6 text-amber-300 shrink-0" />
-            <span className="text-base">{savedSuccessToast}</span>
+            <CheckCircle2 className="w-6 h-6 shrink-0" />
+            <span className="text-sm sm:text-base">{savedSuccessToast}</span>
           </div>
           <button
             type="button"
             onClick={() => setSavedSuccessToast(null)}
-            className="text-white/80 hover:text-white cursor-pointer p-1"
+            className="opacity-80 hover:opacity-100 cursor-pointer p-1"
           >
             <X className="w-4 h-4" />
           </button>
@@ -1632,8 +1712,15 @@ ${occasionText}
       )}
 
       {copiedNotification && (
-        <div className="p-4 rounded-2xl bg-emerald-900/90 text-emerald-100 border border-emerald-500 text-xs flex items-center gap-2 shadow-lg animate-fade-in">
-          <CheckCircle2 className="w-5 h-5 text-amber-300 shrink-0" />
+        <div
+          className="p-4 rounded-2xl border-2 text-xs font-bold flex items-center gap-2 shadow-md animate-fade-in"
+          style={{
+            backgroundColor: themeAccentSoft,
+            color: themeAccentInk,
+            borderColor: themeAccentSoftBorder
+          }}
+        >
+          <CheckCircle2 className="w-5 h-5 shrink-0" style={{ color: themeAccent }} />
           <span>{copiedNotification}</span>
         </div>
       )}
@@ -1646,19 +1733,40 @@ ${occasionText}
           {/* Controls Column (8 Cols) */}
           <div className="lg:col-span-8 space-y-6">
             {/* Step 1: Select Student(s) */}
-            <div className="bg-[#022c22] p-5 rounded-3xl border border-[#065f46] shadow-xl space-y-4">
+            <div
+              className="duo-card-white p-5 rounded-[28px] border-2 border-b-4 shadow-xl space-y-4"
+              style={{
+                backgroundColor: themeCard,
+                borderColor: themeBorder,
+                borderBottomColor: themeBorderBottom
+              }}
+            >
               <div className="flex items-center justify-between flex-wrap gap-2">
-                <div className="flex items-center gap-2">
-                  <div className="w-7 h-7 rounded-lg bg-[#fbbf24] text-[#064e3b] font-black text-xs flex items-center justify-center">
+                <div className="flex items-center gap-2.5">
+                  <div
+                    className="w-7 h-7 rounded-xl border-b-2 font-black text-xs flex items-center justify-center shrink-0"
+                    style={{
+                      backgroundColor: themeAccent,
+                      color: themeContrastText,
+                      borderBottomColor: themeAccentShadow
+                    }}
+                  >
                     1
                   </div>
-                  <h3 className="text-base font-bold text-white font-heading">
+                  <h3 className="text-base font-black font-heading" style={{ color: themeText }}>
                     تحديد الطلاب المستحقين للشهادة
                   </h3>
                 </div>
                 <div className="flex items-center gap-2 text-xs">
-                  <span className="text-[#86efac]">تم اختيار:</span>
-                  <span className="font-bold text-[#fbbf24] bg-[#064e3b] px-2.5 py-0.5 rounded-full border border-[#065f46]">
+                  <span className="font-bold" style={{ color: themeSubtext }}>تم اختيار:</span>
+                  <span
+                    className="font-black px-2.5 py-0.5 rounded-full border"
+                    style={{
+                      backgroundColor: themeAccentSoft,
+                      color: themeAccentInk,
+                      borderColor: themeAccentSoftBorder
+                    }}
+                  >
                     {selectedStudentIds.length} من {students.length}
                   </span>
                 </div>
@@ -1667,13 +1775,18 @@ ${occasionText}
               {/* Filters */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="relative">
-                  <Search className="w-4 h-4 text-[#86efac] absolute right-3 top-1/2 -translate-y-1/2" />
+                  <Search className="w-4 h-4 absolute right-3 top-1/2 -translate-y-1/2" style={{ color: themeAccent }} />
                   <input
                     type="text"
                     value={studentSearch}
                     onChange={e => setStudentSearch(e.target.value)}
                     placeholder="ابحث عن اسم الطالب..."
-                    className="w-full bg-[#064e3b]/50 border border-[#065f46] rounded-2xl pr-9 pl-3 py-2 text-xs text-white outline-none focus:border-[#fbbf24]"
+                    className="w-full border-2 rounded-2xl pr-9 pl-3 py-2 text-xs font-bold outline-none"
+                    style={{
+                      backgroundColor: themeInputBg,
+                      borderColor: themeBorder,
+                      color: themeText
+                    }}
                   />
                 </div>
 
@@ -1681,7 +1794,12 @@ ${occasionText}
                   <select
                     value={selectedHalaqahFilter}
                     onChange={e => setSelectedHalaqahFilter(e.target.value)}
-                    className="w-full bg-[#064e3b]/50 border border-[#065f46] rounded-2xl px-3 py-2 text-xs text-white outline-none focus:border-[#fbbf24]"
+                    className="w-full border-2 rounded-2xl px-3 py-2 text-xs font-bold outline-none cursor-pointer"
+                    style={{
+                      backgroundColor: themeInputBg,
+                      borderColor: themeBorder,
+                      color: themeText
+                    }}
                   >
                     <option value="all">كافة الحلقات القرآنية</option>
                     {halaqahs.map(h => (
@@ -1694,20 +1812,25 @@ ${occasionText}
               </div>
 
               {/* Quick Select Buttons */}
-              <div className="flex items-center justify-between text-xs pt-1 border-t border-[#065f46]/50">
+              <div
+                className="flex items-center justify-between text-xs pt-2 border-t"
+                style={{ borderColor: themeBorder }}
+              >
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
                     onClick={handleSelectAllFiltered}
-                    className="text-[#fbbf24] hover:text-amber-300 font-bold cursor-pointer"
+                    className="font-black hover:opacity-80 cursor-pointer"
+                    style={{ color: themeAccentInk }}
                   >
                     تحديد الكل المعروضين ({filteredStudents.length})
                   </button>
-                  <span className="text-[#86efac]/40">•</span>
+                  <span style={{ color: themeBorder }}>•</span>
                   <button
                     type="button"
                     onClick={handleDeselectAllFiltered}
-                    className="text-[#86efac]/70 hover:text-white cursor-pointer"
+                    className="font-bold hover:opacity-80 cursor-pointer"
+                    style={{ color: themeSubtext }}
                   >
                     إلغاء التحديد
                   </button>
@@ -1722,24 +1845,44 @@ ${occasionText}
                     <div
                       key={std.id}
                       onClick={() => toggleStudentSelection(std.id)}
-                      className={`p-2.5 rounded-2xl border transition-all cursor-pointer flex items-center justify-between gap-2 select-none ${
+                      className="p-2.5 rounded-2xl border-2 border-b-3 transition-all cursor-pointer flex items-center justify-between gap-2 select-none"
+                      style={
                         isSelected
-                          ? 'bg-[#064e3b] border-[#fbbf24] text-white shadow-md'
-                          : 'bg-[#022c22]/80 border-[#065f46]/70 text-[#86efac] hover:bg-[#064e3b]/30'
-                      }`}
+                          ? {
+                              backgroundColor: themeAccentSoft,
+                              borderColor: themeAccent,
+                              borderBottomColor: themeAccentShadow,
+                              color: themeText
+                            }
+                          : {
+                              backgroundColor: themeBg,
+                              borderColor: themeBorder,
+                              borderBottomColor: themeCardShadow,
+                              color: themeText
+                            }
+                      }
                     >
                       <div className="truncate text-xs">
-                        <span className="font-bold block truncate">{std.name}</span>
-                        <span className="text-[10px] opacity-75 truncate block">
+                        <span className="font-black block truncate">{std.name}</span>
+                        <span className="text-[10px] font-bold truncate block" style={{ color: themeSubtext }}>
                           {std.halaqahName || 'الحلقة'} • ص {std.currentAyah || 1}
                         </span>
                       </div>
                       <div
-                        className={`w-5 h-5 rounded-lg flex items-center justify-center shrink-0 border ${
+                        className="w-5 h-5 rounded-lg flex items-center justify-center shrink-0 border-2"
+                        style={
                           isSelected
-                            ? 'bg-[#fbbf24] text-[#064e3b] border-[#fbbf24]'
-                            : 'border-[#065f46] text-transparent'
-                        }`}
+                            ? {
+                                backgroundColor: themeAccent,
+                                color: themeContrastText,
+                                borderColor: themeAccentShadow
+                              }
+                            : {
+                                backgroundColor: themeCard,
+                                borderColor: themeBorder,
+                                color: 'transparent'
+                              }
+                        }
                       >
                         <CheckCircle2 className="w-3.5 h-3.5" />
                       </div>
@@ -1750,12 +1893,26 @@ ${occasionText}
             </div>
 
             {/* Step 2: Choose Occasion */}
-            <div className="bg-[#022c22] p-5 rounded-3xl border border-[#065f46] shadow-xl space-y-4">
-              <div className="flex items-center gap-2">
-                <div className="w-7 h-7 rounded-lg bg-[#fbbf24] text-[#064e3b] font-black text-xs flex items-center justify-center">
+            <div
+              className="duo-card-white p-5 rounded-[28px] border-2 border-b-4 shadow-xl space-y-4"
+              style={{
+                backgroundColor: themeCard,
+                borderColor: themeBorder,
+                borderBottomColor: themeBorderBottom
+              }}
+            >
+              <div className="flex items-center gap-2.5">
+                <div
+                  className="w-7 h-7 rounded-xl border-b-2 font-black text-xs flex items-center justify-center shrink-0"
+                  style={{
+                    backgroundColor: themeAccent,
+                    color: themeContrastText,
+                    borderBottomColor: themeAccentShadow
+                  }}
+                >
                   2
                 </div>
-                <h3 className="text-base font-bold text-white font-heading">
+                <h3 className="text-base font-black font-heading" style={{ color: themeText }}>
                   مناسبة منح الشهادة والتكريم
                 </h3>
               </div>
@@ -1775,11 +1932,22 @@ ${occasionText}
                       key={occ}
                       type="button"
                       onClick={() => setOccasion(occ as CertificateOccasion)}
-                      className={`p-3 rounded-2xl text-xs font-bold border transition-all text-right cursor-pointer ${
+                      className="p-3 rounded-2xl text-xs font-black border-2 border-b-4 transition-all text-right cursor-pointer active:translate-y-0.5"
+                      style={
                         isCur
-                          ? 'bg-[#fbbf24] text-[#064e3b] border-[#fbbf24] shadow-md font-black'
-                          : 'bg-[#064e3b]/30 border-[#065f46] text-[#86efac] hover:bg-[#064e3b]/60'
-                      }`}
+                          ? {
+                              backgroundColor: themeAccent,
+                              color: themeContrastText,
+                              borderColor: themeAccent,
+                              borderBottomColor: themeAccentShadow
+                            }
+                          : {
+                              backgroundColor: themeBg,
+                              color: themeText,
+                              borderColor: themeBorder,
+                              borderBottomColor: themeCardShadow
+                            }
+                      }
                     >
                       {occ}
                     </button>
@@ -1789,14 +1957,25 @@ ${occasionText}
 
               {/* Dynamic inputs based on occasion */}
               {occasion === 'إتمام جزء من القرآن الكريم' && (
-                <div className="p-3.5 rounded-2xl bg-[#064e3b]/40 border border-[#065f46] space-y-2">
-                  <label className="block text-xs font-bold text-[#fbbf24]">
+                <div
+                  className="p-3.5 rounded-2xl border-2 space-y-2"
+                  style={{
+                    backgroundColor: themeBg,
+                    borderColor: themeBorder
+                  }}
+                >
+                  <label className="block text-xs font-black" style={{ color: themeAccentInk }}>
                     اختر الجزء القرآني الذي أتم حفظه أو إتقانه:
                   </label>
                   <select
                     value={selectedJuz}
                     onChange={e => setSelectedJuz(Number(e.target.value))}
-                    className="w-full bg-[#022c22] border border-[#065f46] rounded-xl p-2 text-xs text-white outline-none focus:border-[#fbbf24]"
+                    className="w-full border-2 rounded-xl p-2 text-xs font-bold outline-none"
+                    style={{
+                      backgroundColor: themeInputBg,
+                      borderColor: themeBorder,
+                      color: themeText
+                    }}
                   >
                     {JUZ_NAMES.map(j => (
                       <option key={j.num} value={j.num}>
@@ -1808,14 +1987,25 @@ ${occasionText}
               )}
 
               {occasion === 'إتمام سورة من القرآن الكريم' && (
-                <div className="p-3.5 rounded-2xl bg-[#064e3b]/40 border border-[#065f46] space-y-2">
-                  <label className="block text-xs font-bold text-[#fbbf24]">
+                <div
+                  className="p-3.5 rounded-2xl border-2 space-y-2"
+                  style={{
+                    backgroundColor: themeBg,
+                    borderColor: themeBorder
+                  }}
+                >
+                  <label className="block text-xs font-black" style={{ color: themeAccentInk }}>
                     اختر السورة الكريمة التي أتم حفظها:
                   </label>
                   <select
                     value={selectedSurahNum}
                     onChange={e => setSelectedSurahNum(Number(e.target.value))}
-                    className="w-full bg-[#022c22] border border-[#065f46] rounded-xl p-2 text-xs text-white outline-none focus:border-[#fbbf24]"
+                    className="w-full border-2 rounded-xl p-2 text-xs font-bold outline-none"
+                    style={{
+                      backgroundColor: themeInputBg,
+                      borderColor: themeBorder,
+                      color: themeText
+                    }}
                   >
                     {QURAN_SURAHS.map(s => (
                       <option key={s.number} value={s.number}>
@@ -1827,9 +2017,15 @@ ${occasionText}
               )}
 
               {occasion === 'اجتياز اختبار قرآني' && (
-                <div className="p-3.5 rounded-2xl bg-[#064e3b]/40 border border-[#065f46] grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div
+                  className="p-3.5 rounded-2xl border-2 grid grid-cols-1 sm:grid-cols-2 gap-3"
+                  style={{
+                    backgroundColor: themeBg,
+                    borderColor: themeBorder
+                  }}
+                >
                   <div>
-                    <label className="block text-xs font-bold text-[#fbbf24] mb-1">
+                    <label className="block text-xs font-black mb-1" style={{ color: themeAccentInk }}>
                       اسم الاختبار القرآني:
                     </label>
                     <input
@@ -1837,11 +2033,16 @@ ${occasionText}
                       value={examName}
                       onChange={e => setExamName(e.target.value)}
                       placeholder="مثلاً: اختبار جزء عم، اختبار أحكام النون..."
-                      className="w-full bg-[#022c22] border border-[#065f46] rounded-xl p-2 text-xs text-white outline-none focus:border-[#fbbf24]"
+                      className="w-full border-2 rounded-xl p-2 text-xs font-bold outline-none"
+                      style={{
+                        backgroundColor: themeInputBg,
+                        borderColor: themeBorder,
+                        color: themeText
+                      }}
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-bold text-[#fbbf24] mb-1">
+                    <label className="block text-xs font-black mb-1" style={{ color: themeAccentInk }}>
                       الدرجة أو التقدير:
                     </label>
                     <input
@@ -1849,15 +2050,26 @@ ${occasionText}
                       value={examScore}
                       onChange={e => setExamScore(e.target.value)}
                       placeholder="مثلاً: 100/100 (ممتاز مرتفع)"
-                      className="w-full bg-[#022c22] border border-[#065f46] rounded-xl p-2 text-xs text-white outline-none focus:border-[#fbbf24]"
+                      className="w-full border-2 rounded-xl p-2 text-xs font-bold outline-none"
+                      style={{
+                        backgroundColor: themeInputBg,
+                        borderColor: themeBorder,
+                        color: themeText
+                      }}
                     />
                   </div>
                 </div>
               )}
 
               {occasion === 'مناسبة مخصصة' && (
-                <div className="p-3.5 rounded-2xl bg-[#064e3b]/40 border border-[#065f46] space-y-2">
-                  <label className="block text-xs font-bold text-[#fbbf24]">
+                <div
+                  className="p-3.5 rounded-2xl border-2 space-y-2"
+                  style={{
+                    backgroundColor: themeBg,
+                    borderColor: themeBorder
+                  }}
+                >
+                  <label className="block text-xs font-black" style={{ color: themeAccentInk }}>
                     اكتب نص العبارة والمناسبة المخصصة للتكريم:
                   </label>
                   <textarea
@@ -1865,60 +2077,125 @@ ${occasionText}
                     value={customOccasionText}
                     onChange={e => setCustomOccasionText(e.target.value)}
                     placeholder="مثلاً: لحفظه المتن الجزرية في التجويد وإتقان مخارج الحروف وصفاتها..."
-                    className="w-full bg-[#022c22] border border-[#065f46] rounded-xl p-2 text-xs text-white outline-none focus:border-[#fbbf24] resize-none"
+                    className="w-full border-2 rounded-xl p-2 text-xs font-bold outline-none resize-none"
+                    style={{
+                      backgroundColor: themeInputBg,
+                      borderColor: themeBorder,
+                      color: themeText
+                    }}
                   />
                 </div>
               )}
             </div>
 
             {/* Step 3: Choose Template */}
-            <div className="bg-[#022c22] p-5 rounded-3xl border border-[#065f46] shadow-xl space-y-4">
+            <div
+              className="duo-card-white p-5 rounded-[28px] border-2 border-b-4 shadow-xl space-y-4"
+              style={{
+                backgroundColor: themeCard,
+                borderColor: themeBorder,
+                borderBottomColor: themeBorderBottom
+              }}
+            >
               <div className="flex items-center justify-between flex-wrap gap-2">
-                <div className="flex items-center gap-2">
-                  <div className="w-7 h-7 rounded-lg bg-[#fbbf24] text-[#064e3b] font-black text-xs flex items-center justify-center">
+                <div className="flex items-center gap-2.5">
+                  <div
+                    className="w-7 h-7 rounded-xl border-b-2 font-black text-xs flex items-center justify-center shrink-0"
+                    style={{
+                      backgroundColor: themeAccent,
+                      color: themeContrastText,
+                      borderBottomColor: themeAccentShadow
+                    }}
+                  >
                     3
                   </div>
-                  <h3 className="text-base font-bold text-white font-heading">
+                  <h3 className="text-base font-black font-heading" style={{ color: themeText }}>
                     اختيار نموذج وقالب الشهادة
                   </h3>
                 </div>
-                <span className="text-xs text-[#86efac]">
+                <span
+                  className="text-xs font-bold px-2.5 py-0.5 rounded-full border"
+                  style={{
+                    backgroundColor: themeAccentSoft,
+                    color: themeAccentInk,
+                    borderColor: themeAccentSoftBorder
+                  }}
+                >
                   {customTemplates.length} نماذج مخصصة للمجمع
                 </span>
               </div>
 
               {/* Ready-made Platform Templates */}
               <div>
-                <span className="text-xs font-bold text-amber-300 block mb-2">
+                <span className="text-xs font-black block mb-2.5" style={{ color: themeAccentInk }}>
                   القوالب الرسمية الفاخرة المعتمدة (تتضمن ختم المجمع الرسمي):
                 </span>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   {READY_MADE_TEMPLATES.map(tpl => {
                     const isSelected = selectedTemplateId === tpl.id;
+                    const isComplexThemeTpl = tpl.id === 'platform_emerald_royal';
+                    const displayTitle = isComplexThemeTpl
+                      ? `قالب هوية وثيم ${activeComplex?.name || 'المجمع'}`
+                      : tpl.name;
+                    const displaySubtitle = isComplexThemeTpl
+                      ? `مستوحى مباشرة من الهوية المعتمدة وألوان ${activeComplex?.name || 'المجمع'}`
+                      : tpl.subtitle;
+
                     return (
                       <div
                         key={tpl.id}
                         onClick={() => setSelectedTemplateId(tpl.id)}
-                        className={`p-3.5 rounded-2xl border-2 transition-all cursor-pointer relative overflow-hidden ${
-                          isSelected
-                            ? 'border-[#fbbf24] ring-2 ring-[#fbbf24]/30 shadow-lg'
-                            : 'border-[#065f46] hover:border-[#fbbf24]/50'
-                        } ${tpl.bgClass}`}
+                        className={`p-3.5 rounded-2xl border-2 border-b-4 transition-all cursor-pointer relative overflow-hidden ${
+                          isComplexThemeTpl ? '' : tpl.bgClass
+                        }`}
+                        style={{
+                          ...(isComplexThemeTpl
+                            ? {
+                                background: `linear-gradient(135deg, ${themeCard} 0%, ${themeSecondary} 55%, ${themeCard} 100%)`
+                              }
+                            : undefined),
+                          borderColor: isSelected
+                            ? themeAccent
+                            : isComplexThemeTpl
+                            ? themeBorder
+                            : undefined,
+                          borderBottomColor: isSelected
+                            ? themeAccentShadow
+                            : isComplexThemeTpl
+                            ? themeCardShadow
+                            : undefined,
+                          boxShadow: isSelected ? `0 0 0 2px ${themeAccent}33` : undefined
+                        }}
                       >
                         <div className="flex items-center justify-between gap-2">
                           <div>
                             <h4
                               className="font-black text-sm"
-                              style={{ color: tpl.id === 'platform_imperial_gold' ? '#b45309' : '#fbbf24' }}
+                              style={{
+                                color: isComplexThemeTpl
+                                  ? themeAccentInk
+                                  : tpl.id === 'platform_classic_heritage'
+                                  ? '#b45309'
+                                  : tpl.accentColor
+                              }}
                             >
-                              {tpl.name}
+                              {displayTitle}
                             </h4>
-                            <p className="text-[11px] opacity-80 mt-0.5 line-clamp-1" style={{ color: tpl.textColor }}>
-                              {tpl.subtitle}
+                            <p
+                              className="text-[11px] opacity-85 mt-0.5 line-clamp-1 font-bold"
+                              style={{ color: isComplexThemeTpl ? themeSubtext : tpl.textColor }}
+                            >
+                              {displaySubtitle}
                             </p>
                           </div>
                           {isSelected && (
-                            <span className="p-1 rounded-full bg-[#fbbf24] text-[#064e3b] shrink-0">
+                            <span
+                              className="p-1 rounded-full shrink-0"
+                              style={{
+                                backgroundColor: themeAccent,
+                                color: themeContrastText
+                              }}
+                            >
                               <CheckCircle2 className="w-4 h-4" />
                             </span>
                           )}
@@ -1931,8 +2208,8 @@ ${occasionText}
 
               {/* Custom Complex Templates (if any) */}
               {customTemplates.length > 0 && (
-                <div className="pt-2 border-t border-[#065f46]">
-                  <span className="text-xs font-bold text-emerald-300 block mb-2">
+                <div className="pt-3 border-t" style={{ borderColor: themeBorder }}>
+                  <span className="text-xs font-black block mb-2" style={{ color: themeAccentInk }}>
                     النماذج الخاصة بالحلقة (بدون ختم رسمي حسب الرغبة):
                   </span>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1942,25 +2219,45 @@ ${occasionText}
                         <div
                           key={tpl.id}
                           onClick={() => setSelectedTemplateId(tpl.id)}
-                          className={`p-3 rounded-2xl border-2 transition-all cursor-pointer bg-[#064e3b]/30 flex items-center justify-between gap-3 ${
+                          className="p-3 rounded-2xl border-2 border-b-4 transition-all cursor-pointer flex items-center justify-between gap-3"
+                          style={
                             isSelected
-                              ? 'border-[#fbbf24] ring-2 ring-[#fbbf24]/30 bg-[#064e3b]/70 shadow-lg'
-                              : 'border-[#065f46] hover:border-[#fbbf24]/50'
-                          }`}
+                              ? {
+                                  backgroundColor: themeAccentSoft,
+                                  borderColor: themeAccent,
+                                  borderBottomColor: themeAccentShadow
+                                }
+                              : {
+                                  backgroundColor: themeBg,
+                                  borderColor: themeBorder,
+                                  borderBottomColor: themeCardShadow
+                                }
+                          }
                         >
-                          <div className="flex items-center gap-3">
-                            <div className="w-12 h-9 rounded-lg bg-black/40 overflow-hidden border border-[#065f46] shrink-0">
+                          <div className="flex items-center gap-3 min-w-0">
+                            <div
+                              className="w-12 h-9 rounded-lg overflow-hidden border shrink-0 bg-slate-900"
+                              style={{ borderColor: themeBorder }}
+                            >
                               <img src={tpl.imageUrl} alt={tpl.name} className="w-full h-full object-cover" />
                             </div>
-                            <div>
-                              <h4 className="font-bold text-xs text-white">{tpl.name}</h4>
-                              <span className="text-[10px] text-[#86efac]/70 block">
+                            <div className="min-w-0">
+                              <h4 className="font-black text-xs truncate" style={{ color: themeText }}>
+                                {tpl.name}
+                              </h4>
+                              <span className="text-[10px] font-bold block truncate" style={{ color: themeSubtext }}>
                                 أنشأه: {tpl.createdByTeacherName || 'المعلم'}
                               </span>
                             </div>
                           </div>
                           {isSelected && (
-                            <span className="p-1 rounded-full bg-[#fbbf24] text-[#064e3b] shrink-0">
+                            <span
+                              className="p-1 rounded-full shrink-0"
+                              style={{
+                                backgroundColor: themeAccent,
+                                color: themeContrastText
+                              }}
+                            >
                               <CheckCircle2 className="w-4 h-4" />
                             </span>
                           )}
@@ -1973,12 +2270,26 @@ ${occasionText}
             </div>
 
             {/* Step 4: Signatures & Names */}
-            <div className="bg-[#022c22] p-5 rounded-3xl border border-[#065f46] shadow-xl space-y-4">
-              <div className="flex items-center gap-2">
-                <div className="w-7 h-7 rounded-lg bg-[#fbbf24] text-[#064e3b] font-black text-xs flex items-center justify-center">
+            <div
+              className="duo-card-white p-5 rounded-[28px] border-2 border-b-4 shadow-xl space-y-4"
+              style={{
+                backgroundColor: themeCard,
+                borderColor: themeBorder,
+                borderBottomColor: themeBorderBottom
+              }}
+            >
+              <div className="flex items-center gap-2.5">
+                <div
+                  className="w-7 h-7 rounded-xl border-b-2 font-black text-xs flex items-center justify-center shrink-0"
+                  style={{
+                    backgroundColor: themeAccent,
+                    color: themeContrastText,
+                    borderBottomColor: themeAccentShadow
+                  }}
+                >
                   4
                 </div>
-                <h3 className="text-base font-bold text-white font-heading">
+                <h3 className="text-base font-black font-heading" style={{ color: themeText }}>
                   ظهور أسماء واعتمادات المعلم والمشرف
                 </h3>
               </div>
@@ -1995,11 +2306,22 @@ ${occasionText}
                       key={opt.id}
                       type="button"
                       onClick={() => setSignatureMode(opt.id as any)}
-                      className={`p-3 rounded-2xl text-xs font-bold border transition-all text-center cursor-pointer ${
+                      className="p-3 rounded-2xl text-xs font-black border-2 border-b-4 transition-all text-center cursor-pointer active:translate-y-0.5"
+                      style={
                         isCur
-                          ? 'bg-[#fbbf24] text-[#064e3b] border-[#fbbf24] shadow-md font-black'
-                          : 'bg-[#022c22] border-[#fbbf24]/30 hover:border-[#fbbf24]/60 text-[#f0f9f6]/80 hover:bg-[#064e3b]'
-                      }`}
+                          ? {
+                              backgroundColor: themeAccent,
+                              color: themeContrastText,
+                              borderColor: themeAccent,
+                              borderBottomColor: themeAccentShadow
+                            }
+                          : {
+                              backgroundColor: themeBg,
+                              color: themeText,
+                              borderColor: themeBorder,
+                              borderBottomColor: themeCardShadow
+                            }
+                      }
                     >
                       {opt.label}
                     </button>
@@ -2010,7 +2332,7 @@ ${occasionText}
               {signatureMode === 'custom' && (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
                   <div>
-                    <label className="block text-xs font-bold text-[#fbbf24] mb-1">
+                    <label className="block text-xs font-black mb-1" style={{ color: themeAccentInk }}>
                       اسم المعلم الذي سيظهر على الشهادة:
                     </label>
                     <input
@@ -2018,11 +2340,16 @@ ${occasionText}
                       value={customTeacherName}
                       onChange={e => setCustomTeacherName(e.target.value)}
                       placeholder="اسم المعلم / المحفظ"
-                      className="w-full bg-[#064e3b]/50 border border-[#065f46] rounded-xl p-2 text-xs text-white outline-none focus:border-[#fbbf24]"
+                      className="w-full border-2 rounded-xl p-2 text-xs font-bold outline-none"
+                      style={{
+                        backgroundColor: themeInputBg,
+                        borderColor: themeBorder,
+                        color: themeText
+                      }}
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-bold text-[#fbbf24] mb-1">
+                    <label className="block text-xs font-black mb-1" style={{ color: themeAccentInk }}>
                       اسم المشرف الذي سيظهر على الشهادة:
                     </label>
                     <input
@@ -2030,7 +2357,12 @@ ${occasionText}
                       value={customSupervisorName}
                       onChange={e => setCustomSupervisorName(e.target.value)}
                       placeholder="اسم المشرف العام"
-                      className="w-full bg-[#064e3b]/50 border border-[#065f46] rounded-xl p-2 text-xs text-white outline-none focus:border-[#fbbf24]"
+                      className="w-full border-2 rounded-xl p-2 text-xs font-bold outline-none"
+                      style={{
+                        backgroundColor: themeInputBg,
+                        borderColor: themeBorder,
+                        color: themeText
+                      }}
                     />
                   </div>
                 </div>
@@ -2040,54 +2372,75 @@ ${occasionText}
 
           {/* Action & Summary Column (4 Cols) */}
           <div className="lg:col-span-4 space-y-6">
-            <div className="bg-[#022c22] p-6 rounded-3xl border border-[#fbbf24]/50 shadow-xl space-y-5 sticky top-20">
-              <div className="flex items-center gap-2.5 pb-3 border-b border-[#065f46]">
-                <Sparkles className="w-5 h-5 text-[#fbbf24]" />
-                <h3 className="font-bold text-white font-heading text-base">
+            <div
+              className="duo-card-white p-6 rounded-[28px] border-2 border-b-4 shadow-xl space-y-5 sticky top-20"
+              style={{
+                backgroundColor: themeCard,
+                borderColor: themeBorder,
+                borderBottomColor: themeBorderBottom
+              }}
+            >
+              <div className="flex items-center gap-2.5 pb-3 border-b" style={{ borderColor: themeBorder }}>
+                <Sparkles className="w-5 h-5" style={{ color: themeAccent }} />
+                <h3 className="font-black font-heading text-base" style={{ color: themeText }}>
                   جاهزية إصدار الشهادات
                 </h3>
               </div>
 
               <div className="space-y-3 text-xs">
-                <div className="flex items-center justify-between text-[#86efac]">
-                  <span>عدد الطلاب المحددين:</span>
-                  <strong className="text-white font-mono text-sm bg-[#064e3b] px-2.5 py-0.5 rounded-lg border border-[#065f46]">
+                <div className="flex items-center justify-between">
+                  <span className="font-bold" style={{ color: themeSubtext }}>عدد الطلاب المحددين:</span>
+                  <strong
+                    className="font-mono text-sm px-2.5 py-0.5 rounded-lg border font-black"
+                    style={{
+                      backgroundColor: themeAccentSoft,
+                      color: themeAccentInk,
+                      borderColor: themeAccentSoftBorder
+                    }}
+                  >
                     {selectedStudentIds.length} طالباً
                   </strong>
                 </div>
 
-                <div className="flex items-center justify-between text-[#86efac]">
-                  <span>المناسبة:</span>
-                  <span className="text-[#fbbf24] font-bold truncate max-w-[170px]">
+                <div className="flex items-center justify-between">
+                  <span className="font-bold" style={{ color: themeSubtext }}>المناسبة:</span>
+                  <span className="font-black truncate max-w-[170px]" style={{ color: themeAccentInk }}>
                     {occasion}
                   </span>
                 </div>
 
-                <div className="flex items-center justify-between text-[#86efac]">
-                  <span>النموذج المختار:</span>
-                  <span className="text-white font-bold truncate max-w-[170px]">
+                <div className="flex items-center justify-between">
+                  <span className="font-bold" style={{ color: themeSubtext }}>النموذج المختار:</span>
+                  <span className="font-black truncate max-w-[170px]" style={{ color: themeText }}>
                     {activeTemplate.data.name}
                   </span>
                 </div>
 
-                <div className="flex items-center justify-between text-[#86efac]">
-                  <span>ختم المجمع المعتمد:</span>
+                <div className="flex items-center justify-between">
+                  <span className="font-bold" style={{ color: themeSubtext }}>ختم المجمع المعتمد:</span>
                   <span className="font-bold">
                     {activeTemplate.type === 'ready' ? (
                       Boolean((activeComplex?.stampUrl || settings?.themeStampUrl || settings?.stampUrl) && (activeComplex ? activeComplex.stampEnabled === true : settings?.stampEnabled === true)) ? (
-                        <span className="text-emerald-400">مفعّل ويظهر بالشهادة ✓</span>
+                        <span className="text-emerald-600 font-black">مفعّل ويظهر بالشهادة ✓</span>
                       ) : (
-                        <span className="text-slate-300">مقفول (لا يظهر بالشهادة)</span>
+                        <span style={{ color: themeSubtext }}>مقفول (لا يظهر بالشهادة)</span>
                       )
                     ) : (
-                      <span className="text-amber-300">بدون ختم (نموذج خاص)</span>
+                      <span style={{ color: themeAccentInk }}>بدون ختم (نموذج خاص)</span>
                     )}
                   </span>
                 </div>
               </div>
 
               {selectedStudentIds.length === 0 ? (
-                <div className="p-3 rounded-2xl bg-amber-950/40 border border-amber-500/30 text-xs text-amber-200 text-center">
+                <div
+                  className="p-3 rounded-2xl border-2 text-xs font-bold text-center"
+                  style={{
+                    backgroundColor: themeAccentSoft,
+                    borderColor: themeAccentSoftBorder,
+                    color: themeAccentInk
+                  }}
+                >
                   يرجى تحديد طالب واحد على الأقل في الخطوة (1) للمتابعة.
                 </div>
               ) : (
@@ -2098,7 +2451,7 @@ ${occasionText}
                       setPreviewStudentIndex(0);
                       setIsGeneratedModalOpen(true);
                     }}
-                    className="w-full py-3.5 px-4 rounded-2xl bg-gradient-to-r from-[#fbbf24] via-amber-400 to-[#f59e0b] hover:brightness-110 text-[#064e3b] font-black text-sm flex items-center justify-center gap-2 shadow-lg shadow-amber-500/20 cursor-pointer transition-all active:scale-95"
+                    className="duo-btn-orange w-full py-3.5 px-4 rounded-2xl font-black text-sm flex items-center justify-center gap-2 shadow-lg cursor-pointer"
                   >
                     <Award className="w-5 h-5" />
                     <span>إنشاء الشهادات والمعاينة الآن ({selectedStudentIds.length})</span>
@@ -2112,15 +2465,15 @@ ${occasionText}
                       setPreviewStudentIndex(0);
                       setIsGeneratedModalOpen(true);
                     }}
-                    className="w-full py-2.5 px-4 rounded-2xl bg-[#064e3b] hover:bg-[#064e3b]/80 border border-[#fbbf24]/50 text-white font-bold text-xs flex items-center justify-center gap-2 cursor-pointer shadow-md transition-all active:scale-95"
+                    className="duo-btn-white w-full py-2.5 px-4 rounded-2xl font-black text-xs flex items-center justify-center gap-2 cursor-pointer shadow-sm"
                   >
-                    <CheckCircle2 className="w-4 h-4 text-[#fbbf24]" />
+                    <CheckCircle2 className="w-4 h-4" style={{ color: themeAccent }} />
                     <span>{isSavingCert ? 'جاري حفظ الشهادة...' : `حفظ الشهادات ومعاينتها فوراً (${selectedStudentIds.length})`}</span>
                   </button>
                 </div>
               )}
 
-              <p className="text-[11px] text-[#86efac]/70 text-center leading-relaxed">
+              <p className="text-[11px] font-bold text-center leading-relaxed" style={{ color: themeSubtext }}>
                 فور الضغط، ستظهر معاينة تفاعلية لكافة الشهادات مع خيارات التنزيل كملفات PDF منفصلة، أو ملف مجمع، أو صور PNG عالية الجودة وحفظها مباشرة.
               </p>
             </div>
@@ -2133,7 +2486,7 @@ ${occasionText}
       {/* ===================================================================== */}
       {activeSubTab === 'archive' && (
         <div
-          className="p-6 rounded-[32px] border-2 border-b-4 shadow-xl space-y-6 transition-all"
+          className="duo-card-white p-6 rounded-[32px] border-2 border-b-4 shadow-xl space-y-6 transition-all"
           style={{
             backgroundColor: themeCard,
             borderColor: themeBorder,
@@ -2145,11 +2498,14 @@ ${occasionText}
             style={{ borderColor: themeBorder }}
           >
             <div>
-              <h3 className="text-lg font-black text-white font-heading flex items-center gap-2">
+              <h3
+                className="text-lg font-black font-heading flex items-center gap-2"
+                style={{ color: themeText }}
+              >
                 <BookmarkCheck className="w-5 h-5" style={{ color: themeAccent }} />
                 <span>سجل الشهادات المحفوظة والمعتمدة للمجمع ({allCertificates.length})</span>
               </h3>
-              <p className="text-xs text-slate-300 mt-1 font-bold">
+              <p className="text-xs mt-1 font-bold" style={{ color: themeSubtext }}>
                 أرشيف كامل لكافة شهادات التميز والإتقان التي تم إنشاؤها وحفظها لطلاب الحلقات، مع إمكانية المعاينة، الطباعة، التحميل، والمشاركة وحذف الشهادة بكل سهولة.
               </p>
             </div>
@@ -2157,13 +2513,7 @@ ${occasionText}
             <button
               type="button"
               onClick={() => setActiveSubTab('issue')}
-              className="px-4 py-2 rounded-2xl border-2 border-b-4 font-black text-xs flex items-center gap-1.5 shadow-md cursor-pointer transition-all active:translate-y-0.5"
-              style={{
-                backgroundColor: themeAccent,
-                color: themeContrastText,
-                borderColor: themeAccent,
-                borderBottomColor: themeAccentShadow
-              }}
+              className="duo-btn-orange px-4 py-2 rounded-2xl font-black text-xs flex items-center gap-1.5 shadow-md cursor-pointer"
             >
               <Plus className="w-4 h-4" />
               <span>إصدار وحفظ شهادة جديدة</span>
@@ -2179,10 +2529,11 @@ ${occasionText}
                 value={archiveSearch}
                 onChange={e => setArchiveSearch(e.target.value)}
                 placeholder="ابحث باسم الطالب أو المناسبة..."
-                className="w-full border-2 rounded-2xl pr-9 pl-3 py-2 text-xs text-white outline-none font-bold"
+                className="w-full border-2 rounded-2xl pr-9 pl-3 py-2 text-xs outline-none font-bold"
                 style={{
-                  backgroundColor: themeSecondary,
-                  borderColor: themeBorder
+                  backgroundColor: themeInputBg,
+                  borderColor: themeBorder,
+                  color: themeText
                 }}
               />
             </div>
@@ -2191,10 +2542,11 @@ ${occasionText}
               <select
                 value={archiveHalaqahFilter}
                 onChange={e => setArchiveHalaqahFilter(e.target.value)}
-                className="w-full border-2 rounded-2xl px-3 py-2 text-xs text-white outline-none font-bold cursor-pointer"
+                className="w-full border-2 rounded-2xl px-3 py-2 text-xs outline-none font-bold cursor-pointer"
                 style={{
-                  backgroundColor: themeSecondary,
-                  borderColor: themeBorder
+                  backgroundColor: themeInputBg,
+                  borderColor: themeBorder,
+                  color: themeText
                 }}
               >
                 <option value="all">كافة الحلقات القرآنية</option>
@@ -2209,10 +2561,11 @@ ${occasionText}
             <select
               value={archiveOccasionFilter}
               onChange={e => setArchiveOccasionFilter(e.target.value)}
-              className="w-full border-2 rounded-2xl px-3 py-2 text-xs text-white outline-none font-bold cursor-pointer"
+              className="w-full border-2 rounded-2xl px-3 py-2 text-xs outline-none font-bold cursor-pointer"
               style={{
-                backgroundColor: themeSecondary,
-                borderColor: themeBorder
+                backgroundColor: themeInputBg,
+                borderColor: themeBorder,
+                color: themeText
               }}
             >
               <option value="all">كافة المناسبات والتكريمات</option>
@@ -2232,182 +2585,288 @@ ${occasionText}
           </div>
 
           {allCertificates.length === 0 ? (
-            <div className="p-12 text-center space-y-3 bg-[#064e3b]/20 rounded-3xl border border-dashed border-[#065f46]">
-              <div className="w-14 h-14 rounded-2xl bg-[#064e3b] text-[#fbbf24] flex items-center justify-center mx-auto shadow-md">
+            <div
+              className="p-12 text-center space-y-3 rounded-3xl border-2 border-dashed"
+              style={{
+                backgroundColor: themeBg,
+                borderColor: themeBorder
+              }}
+            >
+              <div
+                className="w-14 h-14 rounded-2xl flex items-center justify-center mx-auto shadow-sm border"
+                style={{
+                  backgroundColor: themeAccentSoft,
+                  color: themeAccentInk,
+                  borderColor: themeAccentSoftBorder
+                }}
+              >
                 <Award className="w-7 h-7" />
               </div>
-              <h4 className="text-sm font-bold text-white">لم يتم حفظ أي شهادة بعد</h4>
-              <p className="text-xs text-[#86efac]/70 max-w-md mx-auto">
+              <h4 className="text-sm font-black" style={{ color: themeText }}>
+                لم يتم حفظ أي شهادة بعد
+              </h4>
+              <p className="text-xs max-w-md mx-auto font-bold" style={{ color: themeSubtext }}>
                 عندما يقوم المجمع أو المعلم بإصدار الشهادات والضغط على "حفظ الشهادة"، سيتم أرشفة الشهادات تلقائياً هنا في قاعدة البيانات لتكون محفوظة وموثقة دائماً.
               </p>
               <button
                 type="button"
                 onClick={() => setActiveSubTab('issue')}
-                className="px-5 py-2.5 rounded-2xl bg-[#fbbf24] text-[#064e3b] font-black text-xs cursor-pointer shadow-md mt-2"
+                className="duo-btn-orange px-5 py-2.5 rounded-2xl font-black text-xs cursor-pointer shadow-md mt-2"
               >
                 إصدار وحفظ أول شهادة الآن
               </button>
             </div>
           ) : filteredArchiveCertificates.length === 0 ? (
-            <div className="p-8 text-center text-xs text-[#86efac]/70 bg-[#064e3b]/20 rounded-2xl border border-[#065f46]">
+            <div
+              className="p-8 text-center text-xs rounded-2xl border-2 font-bold"
+              style={{
+                backgroundColor: themeBg,
+                borderColor: themeBorder,
+                color: themeSubtext
+              }}
+            >
               لا توجد شهادات مطابقة لخيارات البحث والفلترة.
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6">
-              {filteredArchiveCertificates.map(cert => (
-                <div
-                  key={cert.id}
-                  id={`cert-item-${cert.id}`}
-                  data-item-id={cert.id}
-                  className="bg-[#022c22] border-2 border-[#065f46] hover:border-[#fbbf24] rounded-3xl overflow-hidden shadow-xl hover:shadow-2xl transition-all duration-300 flex flex-col justify-between group"
-                >
-                  {/* Live Visual Certificate Preview (كأنها معاينة واسم الطالب والبيانات المكتوبة موجودة) */}
+              {filteredArchiveCertificates.map(cert => {
+                const isCustomTpl = cert.templateType !== 'ready';
+                const isImperial = cert.templateId === 'platform_imperial_gold';
+                const isClassic = cert.templateId === 'platform_classic_heritage';
+                const isSapphire = cert.templateId === 'platform_celestial_sapphire';
+                const isLightReady = isImperial || isClassic;
+                const isComplexThemeCard = !isCustomTpl && !isImperial && !isClassic && !isSapphire;
+
+                const paperBg = isCustomTpl
+                  ? (resolvedTheme.isDark ? '#0f172a' : themeBg)
+                  : isImperial
+                  ? '#fef9c3'
+                  : isClassic
+                  ? '#fffefb'
+                  : isSapphire
+                  ? '#0f172a'
+                  : themeCard;
+
+                const paperAccent = isImperial || isClassic
+                  ? '#b45309'
+                  : isSapphire
+                  ? '#38bdf8'
+                  : isCustomTpl
+                  ? '#fbbf24'
+                  : themeAccentInk;
+
+                const paperBody = isLightReady
+                  ? '#1c1917'
+                  : isSapphire || isCustomTpl
+                  ? '#f8fafc'
+                  : themeText;
+
+                const paperMuted = isLightReady
+                  ? '#064e3b'
+                  : isSapphire
+                  ? '#bae6fd'
+                  : isCustomTpl
+                  ? '#e2e8f0'
+                  : themeSubtext;
+
+                const paperDividerBorder = isLightReady
+                  ? 'rgba(180,83,9,0.25)'
+                  : isComplexThemeCard
+                  ? themeBorder
+                  : 'rgba(255,255,255,0.2)';
+
+                return (
                   <div
-                    className="w-full aspect-[1.414/1] relative p-3 sm:p-4 flex flex-col justify-between text-center select-none overflow-hidden border-b border-[#065f46]"
+                    key={cert.id}
+                    id={`cert-item-${cert.id}`}
+                    data-item-id={cert.id}
+                    className="duo-card-white rounded-3xl border-2 border-b-4 overflow-hidden shadow-md hover:shadow-xl transition-all duration-300 flex flex-col justify-between group"
                     style={{
-                      backgroundImage: (cert.customTemplateImageUrl || customTemplates.find(t => t.id === cert.templateId)?.imageUrl) ? `url(${cert.customTemplateImageUrl || customTemplates.find(t => t.id === cert.templateId)?.imageUrl})` : undefined,
-                      backgroundSize: '100% 100%',
-                      backgroundRepeat: 'no-repeat',
-                      backgroundPosition: 'center',
-                      backgroundColor: cert.templateType === 'ready'
-                        ? (cert.templateId === 'platform_imperial_gold'
-                            ? '#fef9c3'
-                            : (cert.templateId === 'platform_classic_heritage'
-                                ? '#fffefb'
-                                : (cert.templateId === 'platform_celestial_sapphire'
-                                    ? '#0f172a'
-                                    : (activeComplex?.theme?.primaryColor || '#022c22'))))
-                        : (activeComplex?.theme?.secondaryColor || '#064e3b')
+                      backgroundColor: themeCard,
+                      borderColor: themeBorder,
+                      borderBottomColor: themeBorderBottom
                     }}
                   >
-                    {/* Inner gold frame */}
+                    {/* Live Visual Certificate Preview */}
                     <div
-                      className="absolute inset-1.5 border rounded-xl pointer-events-none"
-                      style={{ borderColor: activeComplex?.theme?.accentColor ? `${activeComplex.theme.accentColor}77` : 'rgba(251,191,36,0.5)' }}
-                    />
-
-                    {/* Top Header */}
-                    <div className="relative z-10 pt-0.5">
-                      <div
-                        className="text-[8.5px] font-serif font-bold"
-                        style={{ color: activeComplex?.theme?.accentColor || '#fbbf24' }}
-                      >
-                        بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ
-                      </div>
-                      <div
-                        className="text-[10px] sm:text-[11px] font-heading font-black mt-0.5"
-                        style={{ color: activeComplex?.theme?.accentColor || '#fbbf24' }}
-                      >
-                        {cert.occasion === 'اجتياز اختبار قرآني' ? 'شَهَادَةُ اجْتِيَازِ وَتَفَوُّقِ فِي الاخْتِبَارِ' : 'شَهَادَةُ تَمَيُّزٍ وَإِتْقَانٍ قُرْآنِيٍّ'}
-                      </div>
-                    </div>
-
-                    {/* Center Student Name in large calligraphic font */}
-                    <div className="relative z-10 my-auto py-1">
-                      <p className="text-[8px] sm:text-[9px] opacity-80" style={{ color: cert.templateId === 'platform_imperial_gold' || cert.templateId === 'platform_classic_heritage' ? '#064e3b' : (activeComplex?.theme?.textColor || '#86efac') }}>
-                        تُمنح للطالب النجيب:
-                      </p>
-                      <div
-                        className="font-quran text-lg sm:text-2xl font-black py-0.5 leading-tight truncate px-2"
-                        style={{ color: cert.templateId === 'platform_imperial_gold' ? '#b45309' : (activeComplex?.theme?.accentColor || '#fbbf24') }}
-                      >
-                        {cert.studentName}
-                      </div>
-                      <p
-                        className="text-[8px] sm:text-[9px] leading-tight line-clamp-2 px-2 opacity-90 max-w-xs mx-auto font-medium"
-                        style={{ color: cert.templateId === 'platform_imperial_gold' || cert.templateId === 'platform_classic_heritage' ? '#1c1917' : '#ffffff' }}
-                      >
-                        {cert.occasionText || cert.occasion}
-                      </p>
-                    </div>
-
-                    {/* Bottom details: Signatures & Bottom-Left Seal */}
-                    <div className="relative z-10 pt-1 border-t border-white/20 flex items-center justify-between text-[8px] px-1"
-                      style={{ color: cert.templateId === 'platform_imperial_gold' || cert.templateId === 'platform_classic_heritage' ? '#064e3b' : '#86efac' }}
+                      className="w-full aspect-[1.414/1] relative p-3 sm:p-4 flex flex-col justify-between text-center select-none overflow-hidden border-b-2"
+                      style={{
+                        backgroundImage: (cert.customTemplateImageUrl || customTemplates.find(t => t.id === cert.templateId)?.imageUrl) ? `url(${cert.customTemplateImageUrl || customTemplates.find(t => t.id === cert.templateId)?.imageUrl})` : undefined,
+                        backgroundSize: '100% 100%',
+                        backgroundRepeat: 'no-repeat',
+                        backgroundPosition: 'center',
+                        backgroundColor: paperBg,
+                        borderColor: themeBorder
+                      }}
                     >
-                      <div className="text-right truncate max-w-[65%]">
-                        <span>{cert.halaqahName || 'الحلقة'} • {cert.dateArabic || cert.dateGregorian}</span>
+                      {/* Inner frame */}
+                      <div
+                        className="absolute inset-1.5 border rounded-xl pointer-events-none"
+                        style={{
+                          borderColor: isComplexThemeCard
+                            ? `${themeAccent}55`
+                            : isSapphire
+                            ? 'rgba(56,189,248,0.45)'
+                            : 'rgba(217,119,6,0.45)'
+                        }}
+                      />
+
+                      {/* Top Header */}
+                      <div className="relative z-10 pt-0.5">
+                        <div
+                          className="text-[8.5px] font-serif font-bold"
+                          style={{ color: paperAccent }}
+                        >
+                          بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ
+                        </div>
+                        <div
+                          className="text-[10px] sm:text-[11px] font-heading font-black mt-0.5"
+                          style={{ color: paperAccent }}
+                        >
+                          {cert.occasion === 'اجتياز اختبار قرآني' ? 'شَهَادَةُ اجْتِيَازِ وَتَفَوُّقِ فِي الاخْتِبَارِ' : 'شَهَادَةُ تَمَيُّزٍ وَإِتْقَانٍ قُرْآنِيٍّ'}
+                        </div>
                       </div>
 
-                      {/* Seal positioned in bottom-left */}
-                      <div className="flex items-center gap-1 font-bold text-[#fbbf24] bg-black/40 px-1.5 py-0.5 rounded-md shrink-0">
-                        <Award className="w-3 h-3 text-[#fbbf24]" />
-                        <span>معتمد</span>
+                      {/* Center Student Name in large calligraphic font */}
+                      <div className="relative z-10 my-auto py-1">
+                        <p className="text-[8px] sm:text-[9px] font-bold" style={{ color: paperMuted }}>
+                          تُمنح للطالب النجيب:
+                        </p>
+                        <div
+                          className="font-quran text-lg sm:text-2xl font-black py-0.5 leading-tight truncate px-2"
+                          style={{ color: paperAccent }}
+                        >
+                          {cert.studentName}
+                        </div>
+                        <p
+                          className="text-[8px] sm:text-[9px] leading-tight line-clamp-2 px-2 max-w-xs mx-auto font-bold"
+                          style={{ color: paperBody }}
+                        >
+                          {cert.occasionText || cert.occasion}
+                        </p>
                       </div>
-                    </div>
-                  </div>
 
-                  {/* Card Bottom Meta & Actions */}
-                  <div className="p-3 bg-[#064e3b]/30 space-y-2">
-                    <div className="flex items-center justify-between gap-1 text-xs">
-                      <span className="font-bold text-white truncate">{cert.studentName}</span>
-                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-[#022c22] text-[#fbbf24] border border-[#065f46] shrink-0 font-medium">
-                        {cert.occasion}
-                      </span>
-                    </div>
-
-                    <div className="flex items-center gap-1.5 pt-1 border-t border-[#065f46]/50">
-                      <button
-                        type="button"
-                        onClick={() => handleOpenPreviewFromArchive(cert)}
-                        className="flex-1 py-1.5 rounded-xl bg-[#fbbf24] hover:bg-amber-400 text-[#064e3b] font-black text-xs flex items-center justify-center gap-1 cursor-pointer transition-all"
-                        title="معاينة الشهادة وطباعتها بدقة فائقة"
+                      {/* Bottom details: Signatures & Bottom-Left Seal */}
+                      <div
+                        className="relative z-10 pt-1 border-t flex items-center justify-between text-[8px] px-1 font-bold"
+                        style={{
+                          color: paperMuted,
+                          borderColor: paperDividerBorder
+                        }}
                       >
-                        <Eye className="w-3.5 h-3.5" />
-                        <span>معاينة</span>
-                      </button>
+                        <div className="text-right truncate max-w-[65%]">
+                          <span>{cert.halaqahName || 'الحلقة'} • {cert.dateArabic || cert.dateGregorian}</span>
+                        </div>
 
-                      {onSaveLibraryDoc && (
+                        <div
+                          className="flex items-center gap-1 font-black px-1.5 py-0.5 rounded-md shrink-0"
+                          style={
+                            isComplexThemeCard
+                              ? {
+                                  backgroundColor: themeAccentSoft,
+                                  color: themeAccentInk,
+                                  border: `1px solid ${themeAccentSoftBorder}`
+                                }
+                              : isLightReady
+                              ? {
+                                  backgroundColor: 'rgba(180,83,9,0.12)',
+                                  color: '#92400e'
+                                }
+                              : {
+                                  backgroundColor: 'rgba(15,23,42,0.75)',
+                                  color: '#fbbf24'
+                                }
+                          }
+                        >
+                          <Award className="w-3 h-3" />
+                          <span>معتمد</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Card Bottom Meta & Actions */}
+                    <div className="p-3.5 space-y-2.5" style={{ backgroundColor: themeBg }}>
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="font-black truncate" style={{ color: themeText }}>
+                          {cert.studentName}
+                        </span>
+                        <span
+                          className="text-[10px] px-2.5 py-0.5 rounded-full border shrink-0 font-black"
+                          style={{
+                            backgroundColor: themeAccentSoft,
+                            color: themeAccentInk,
+                            borderColor: themeAccentSoftBorder
+                          }}
+                        >
+                          {cert.occasion}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 pt-2 border-t" style={{ borderColor: themeBorder }}>
                         <button
                           type="button"
-                          disabled={isSavingToLibrary}
-                          onClick={() => {
-                            const studentObj: Student = students.find(s => s.id === cert.studentId) || ({
-                              id: cert.studentId,
-                              name: cert.studentName,
-                              halaqahId: cert.halaqahId,
-                              halaqahName: cert.halaqahName
-                            } as any);
-                            handleSaveCertificateToLibrary(studentObj, 0, cert);
-                          }}
-                          className="px-2.5 py-1.5 rounded-xl border border-b-2 border-emerald-400 border-b-emerald-700 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-[11px] flex items-center gap-1 cursor-pointer transition-all active:translate-y-[1px] shrink-0"
-                          title="حفظ في المكتبة (مجلد الشهادات على Google Drive)"
+                          onClick={() => handleOpenPreviewFromArchive(cert)}
+                          className="duo-btn-orange flex-1 py-1.5 px-2.5 rounded-xl font-black text-xs flex items-center justify-center gap-1 cursor-pointer"
+                          title="معاينة الشهادة وطباعتها بدقة فائقة"
                         >
-                          <BookmarkCheck className="w-3.5 h-3.5" />
-                          <span>حفظ في المكتبة</span>
+                          <Eye className="w-3.5 h-3.5" />
+                          <span>معاينة</span>
                         </button>
-                      )}
 
-                      <button
-                        type="button"
-                        onClick={() => handleDownloadArchiveSinglePdf(cert)}
-                        className="p-1.5 rounded-xl bg-[#022c22] hover:bg-[#064e3b] text-[#fbbf24] hover:text-white border border-[#fbbf24]/30 hover:border-[#fbbf24] cursor-pointer transition-colors shadow-sm"
-                        title="تنزيل كـ PDF فاخر"
-                      >
-                        <Download className="w-4 h-4 text-[#fbbf24]" />
-                      </button>
+                        {onSaveLibraryDoc && (
+                          <button
+                            type="button"
+                            disabled={isSavingToLibrary}
+                            onClick={() => {
+                              const studentObj: Student = students.find(s => s.id === cert.studentId) || ({
+                                id: cert.studentId,
+                                name: cert.studentName,
+                                halaqahId: cert.halaqahId,
+                                halaqahName: cert.halaqahName
+                              } as any);
+                              handleSaveCertificateToLibrary(studentObj, 0, cert);
+                            }}
+                            className="px-2.5 py-1.5 rounded-xl border border-b-2 border-emerald-600 border-b-emerald-800 bg-emerald-600 hover:bg-emerald-500 text-white font-black text-[11px] flex items-center gap-1 cursor-pointer transition-all active:translate-y-[1px] shrink-0"
+                            title="حفظ في المكتبة (مجلد الشهادات على Google Drive)"
+                          >
+                            <BookmarkCheck className="w-3.5 h-3.5" />
+                            <span>حفظ في المكتبة</span>
+                          </button>
+                        )}
 
-                      <button
-                        type="button"
-                        onClick={() => handleSendWhatsAppForArchive(cert)}
-                        className="p-1.5 rounded-xl bg-[#022c22] hover:bg-[#064e3b] text-[#fbbf24] hover:text-white border border-[#fbbf24]/30 hover:border-[#fbbf24] cursor-pointer transition-colors shadow-sm"
-                        title="إرسال عبر الواتساب لولي الأمر"
-                      >
-                        <Send className="w-4 h-4 text-[#fbbf24]" />
-                      </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDownloadArchiveSinglePdf(cert)}
+                          className="duo-btn-white p-1.5 rounded-xl cursor-pointer shadow-sm"
+                          style={{ color: themeAccentInk }}
+                          title="تنزيل كـ PDF فاخر"
+                        >
+                          <Download className="w-4 h-4" />
+                        </button>
 
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteCertificateClick(cert)}
-                        className="p-1.5 rounded-xl bg-red-950/60 hover:bg-red-900 text-red-300 hover:text-red-100 border border-red-500/40 cursor-pointer transition-colors"
-                        title="حذف هذه الشهادة نهائياً"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
+                        <button
+                          type="button"
+                          onClick={() => handleSendWhatsAppForArchive(cert)}
+                          className="duo-btn-white p-1.5 rounded-xl cursor-pointer shadow-sm"
+                          style={{ color: themeAccentInk }}
+                          title="إرسال عبر الواتساب لولي الأمر"
+                        >
+                          <Send className="w-4 h-4" />
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteCertificateClick(cert)}
+                          className="p-1.5 rounded-xl bg-red-50 hover:bg-red-100 text-red-600 border-2 border-red-200 border-b-red-300 cursor-pointer transition-colors"
+                          title="حذف هذه الشهادة نهائياً"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
                     </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
@@ -2417,33 +2876,50 @@ ${occasionText}
       {/* SUBTAB 2: CUSTOM TEMPLATE BUILDER                                     */}
       {/* ===================================================================== */}
       {activeSubTab === 'builder' && (
-        <div className="bg-[#022c22] p-6 rounded-3xl border border-[#065f46] shadow-xl space-y-6">
-          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 pb-4 border-b border-[#065f46]">
+        <div
+          className="duo-card-white p-6 rounded-[32px] border-2 border-b-4 shadow-xl space-y-6"
+          style={{
+            backgroundColor: themeCard,
+            borderColor: themeBorder,
+            borderBottomColor: themeBorderBottom
+          }}
+        >
+          <div
+            className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 pb-4 border-b"
+            style={{ borderColor: themeBorder }}
+          >
             <div>
-              <h3 className="text-lg font-bold text-white font-heading flex items-center gap-2">
-                <Sliders className="w-5 h-5 text-[#fbbf24]" />
+              <h3 className="text-lg font-black font-heading flex items-center gap-2" style={{ color: themeText }}>
+                <Sliders className="w-5 h-5" style={{ color: themeAccent }} />
                 <span>{editingTemplateId ? 'تعديل نموذج الشهادة المخصص' : 'إعداد وتصميم نموذج شهادة خاص بالمجمع'}</span>
               </h3>
-              <p className="text-xs text-[#86efac]/90 mt-1">
+              <p className="text-xs mt-1 font-bold" style={{ color: themeSubtext }}>
                 ارفع صورة قالب الشهادة الخاص بمجمعك (حتى 5 ميجابايت)، واسحب عنصر اسم الطالب والتاريخ لموضعهما بكل دقة.
               </p>
             </div>
 
-            <div className="text-xs text-amber-300 font-bold bg-[#064e3b] px-3.5 py-1.5 rounded-xl border border-[#065f46]">
+            <div
+              className="text-xs font-black px-3.5 py-1.5 rounded-xl border-2"
+              style={{
+                backgroundColor: themeAccentSoft,
+                color: themeAccentInk,
+                borderColor: themeAccentSoftBorder
+              }}
+            >
               النماذج الحالية للمجمع: {customTemplates.length} من 5 نماذج
             </div>
           </div>
 
           {builderError && (
-            <div className="p-4 rounded-2xl bg-red-950/80 border border-red-500 text-xs text-red-200 flex items-center gap-2">
-              <AlertCircle className="w-5 h-5 text-red-400 shrink-0" />
+            <div className="p-4 rounded-2xl bg-red-50 border-2 border-red-300 text-xs text-red-700 font-bold flex items-center gap-2">
+              <AlertCircle className="w-5 h-5 text-red-600 shrink-0" />
               <span>{builderError}</span>
             </div>
           )}
 
           {builderSuccess && (
-            <div className="p-4 rounded-2xl bg-emerald-950/80 border border-emerald-500 text-xs text-emerald-200 flex items-center gap-2">
-              <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />
+            <div className="p-4 rounded-2xl bg-emerald-50 border-2 border-emerald-300 text-xs text-emerald-800 font-bold flex items-center gap-2">
+              <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
               <span>{builderSuccess}</span>
             </div>
           )}
@@ -2451,9 +2927,11 @@ ${occasionText}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
             {/* Left/Canvas Column (7 Cols) */}
             <div className="lg:col-span-7 space-y-4">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-white">معاينة النموذج وموضع اسم الطالب:</span>
-                <span className="text-[11px] text-[#fbbf24] font-bold flex items-center gap-1">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-black" style={{ color: themeText }}>
+                  معاينة النموذج وموضع اسم الطالب:
+                </span>
+                <span className="text-[11px] font-black flex items-center gap-1" style={{ color: themeAccentInk }}>
                   <span>✋</span>
                   <span>اسحب الاسم والتاريخ مباشرة بالماوس أو اللمس لوضعهما بحرية</span>
                 </span>
@@ -2462,30 +2940,41 @@ ${occasionText}
               {/* Certificate Canvas Frame with Free-form Dragging */}
               <div
                 ref={canvasContainerRef}
-                className="w-full aspect-[1.414/1] bg-black/60 rounded-3xl border-2 border-dashed border-[#065f46] relative overflow-hidden flex items-center justify-center shadow-2xl select-none touch-none"
+                className="w-full aspect-[1.414/1] rounded-3xl border-2 border-dashed relative overflow-hidden flex items-center justify-center shadow-lg select-none touch-none"
                 style={{
                   backgroundImage: builderImage ? `url(${builderImage})` : undefined,
                   backgroundSize: '100% 100%',
                   backgroundRepeat: 'no-repeat',
                   backgroundPosition: 'center',
+                  backgroundColor: builderImage ? '#0f172a' : themeBg,
+                  borderColor: themeBorder,
                   touchAction: 'none'
                 }}
               >
                 {!builderImage ? (
                   <div className="text-center p-8 space-y-3">
-                    <div className="w-14 h-14 rounded-2xl bg-[#064e3b] text-[#fbbf24] flex items-center justify-center mx-auto shadow-md">
+                    <div
+                      className="w-14 h-14 rounded-2xl flex items-center justify-center mx-auto shadow-sm border"
+                      style={{
+                        backgroundColor: themeAccentSoft,
+                        color: themeAccentInk,
+                        borderColor: themeAccentSoftBorder
+                      }}
+                    >
                       <Upload className="w-7 h-7" />
                     </div>
                     <div>
-                      <h4 className="text-sm font-bold text-white">لم تقم برفع صورة القالب بعد</h4>
-                      <p className="text-xs text-[#86efac]/80 mt-1 max-w-sm">
+                      <h4 className="text-sm font-black" style={{ color: themeText }}>
+                        لم تقم برفع صورة القالب بعد
+                      </h4>
+                      <p className="text-xs mt-1 max-w-sm font-bold" style={{ color: themeSubtext }}>
                         اضغط على زر رفع الصورة أدناه لاختيار تصميم الشهادة (لا يزيد حجم الصورة عن 5 ميجابايت).
                       </p>
                     </div>
                     <button
                       type="button"
                       onClick={() => fileInputRef.current?.click()}
-                      className="px-5 py-2.5 rounded-2xl bg-[#fbbf24] hover:bg-[#f59e0b] text-[#064e3b] font-black text-xs cursor-pointer shadow-lg transition-all"
+                      className="duo-btn-orange px-5 py-2.5 rounded-2xl font-black text-xs cursor-pointer shadow-md"
                     >
                       اختيار صورة الشهادة (حتى 5MB)
                     </button>
@@ -2591,9 +3080,10 @@ ${occasionText}
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
-                  className="px-4 py-2 rounded-xl bg-[#022c22] hover:bg-[#064e3b] text-[#f0f9f6] hover:text-white border border-[#fbbf24]/30 hover:border-[#fbbf24] text-xs font-bold flex items-center gap-2 cursor-pointer transition-all shadow-sm"
+                  className="duo-btn-white px-4 py-2 rounded-2xl text-xs font-black flex items-center gap-2 cursor-pointer shadow-sm"
+                  style={{ color: themeAccentInk }}
                 >
-                  <Upload className="w-4 h-4 text-[#fbbf24]" />
+                  <Upload className="w-4 h-4" />
                   <span>{builderImage ? 'تغيير صورة النموذج' : 'رفع صورة النموذج (حتى 5MB)'}</span>
                 </button>
               </div>
@@ -2603,7 +3093,7 @@ ${occasionText}
             <div className="lg:col-span-5 space-y-4">
               {/* Template Name */}
               <div>
-                <label className="block text-xs font-bold text-[#fbbf24] mb-1">
+                <label className="block text-xs font-black mb-1" style={{ color: themeAccentInk }}>
                   اسم النموذج (للتمييز في القائمة):
                 </label>
                 <input
@@ -2611,13 +3101,18 @@ ${occasionText}
                   value={builderName}
                   onChange={e => setBuilderName(e.target.value)}
                   placeholder="مثلاً: نموذج شهادة الشكر السنوية"
-                  className="w-full bg-[#064e3b]/50 border border-[#065f46] rounded-xl p-2.5 text-xs text-white outline-none focus:border-[#fbbf24]"
+                  className="w-full border-2 rounded-2xl p-2.5 text-xs font-bold outline-none"
+                  style={{
+                    backgroundColor: themeInputBg,
+                    borderColor: themeBorder,
+                    color: themeText
+                  }}
                 />
               </div>
 
               {/* Test Name Input */}
               <div>
-                <label className="block text-xs font-bold text-[#86efac] mb-1">
+                <label className="block text-xs font-black mb-1" style={{ color: themeText }}>
                   اسم تجريبي للمعاينة الفورية:
                 </label>
                 <input
@@ -2625,25 +3120,52 @@ ${occasionText}
                   value={testStudentName}
                   onChange={e => setTestStudentName(e.target.value)}
                   placeholder="اكتب اسماً للتجربة"
-                  className="w-full bg-[#064e3b]/50 border border-[#065f46] rounded-xl p-2.5 text-xs text-white outline-none focus:border-[#fbbf24]"
+                  className="w-full border-2 rounded-2xl p-2.5 text-xs font-bold outline-none"
+                  style={{
+                    backgroundColor: themeInputBg,
+                    borderColor: themeBorder,
+                    color: themeText
+                  }}
                 />
               </div>
 
-              {/* Student Name Positioning & Typography Controls (Without complicated X/Y sliders) */}
-              <div className="p-4 rounded-2xl bg-[#064e3b]/30 border border-[#065f46] space-y-3">
-                <div className="flex items-center gap-1.5 text-xs font-bold text-[#fbbf24]">
+              {/* Student Name Positioning & Typography Controls */}
+              <div
+                className="p-4 rounded-2xl border-2 space-y-3"
+                style={{
+                  backgroundColor: themeBg,
+                  borderColor: themeBorder
+                }}
+              >
+                <div className="flex items-center gap-1.5 text-xs font-black" style={{ color: themeAccentInk }}>
                   <Type className="w-4 h-4" />
                   <span>تنسيق خط اسم الطالب:</span>
                 </div>
 
                 {/* Free Drag Indicator */}
-                <div className="p-3 rounded-xl bg-gradient-to-r from-amber-500/15 via-emerald-500/15 to-[#064e3b] border border-amber-400/40 text-xs text-white flex items-center gap-2">
-                  <div className="w-8 h-8 rounded-lg bg-[#fbbf24]/20 border border-[#fbbf24]/40 text-[#fbbf24] flex items-center justify-center shrink-0">
+                <div
+                  className="p-3 rounded-xl border-2 text-xs flex items-center gap-2"
+                  style={{
+                    backgroundColor: themeAccentSoft,
+                    borderColor: themeAccentSoftBorder,
+                    color: themeText
+                  }}
+                >
+                  <div
+                    className="w-8 h-8 rounded-lg border flex items-center justify-center shrink-0"
+                    style={{
+                      backgroundColor: themeCard,
+                      borderColor: themeAccentSoftBorder,
+                      color: themeAccent
+                    }}
+                  >
                     <Sparkles className="w-4 h-4" />
                   </div>
                   <div className="leading-snug">
-                    <p className="font-bold text-amber-300 text-[11px]">التحريك الحر والمباشر:</p>
-                    <p className="text-[10px] text-[#86efac]/90">
+                    <p className="font-black text-[11px]" style={{ color: themeAccentInk }}>
+                      التحريك الحر والمباشر:
+                    </p>
+                    <p className="text-[10px] font-bold" style={{ color: themeSubtext }}>
                       امسك اسم الطالب مباشرة من الشهادة واسحبه بالماوس أو اللمس لوضعه في أي مكان بدقة وسهولة.
                     </p>
                   </div>
@@ -2651,13 +3173,18 @@ ${occasionText}
 
                 {/* Font Family (10 Arabic Fonts) */}
                 <div>
-                  <label className="block text-xs font-semibold text-[#86efac] mb-1">
+                  <label className="block text-xs font-bold mb-1" style={{ color: themeText }}>
                     نوع الخط العربي (اختر من 10 خطوط فاخرة):
                   </label>
                   <select
                     value={nameFontFamily}
                     onChange={e => setNameFontFamily(e.target.value)}
-                    className="w-full bg-[#022c22] border border-[#065f46] rounded-xl p-2 text-xs text-white outline-none focus:border-[#fbbf24]"
+                    className="w-full border-2 rounded-xl p-2 text-xs font-bold outline-none cursor-pointer"
+                    style={{
+                      backgroundColor: themeInputBg,
+                      borderColor: themeBorder,
+                      color: themeText
+                    }}
                   >
                     {ARABIC_FONTS.map(f => (
                       <option key={f.id} value={f.id}>
@@ -2670,22 +3197,32 @@ ${occasionText}
                 {/* Font Size & Weight */}
                 <div className="grid grid-cols-2 gap-3 text-xs">
                   <div>
-                    <label className="block text-[#86efac] mb-1">حجم الخط ({nameFontSize}px):</label>
+                    <label className="block font-bold mb-1" style={{ color: themeSubtext }}>
+                      حجم الخط ({nameFontSize}px):
+                    </label>
                     <input
                       type="range"
                       min={18}
                       max={72}
                       value={nameFontSize}
                       onChange={e => setNameFontSize(Number(e.target.value))}
-                      className="w-full accent-amber-400"
+                      className="w-full"
+                      style={{ accentColor: themeAccent }}
                     />
                   </div>
                   <div>
-                    <label className="block text-[#86efac] mb-1">وزن الخط:</label>
+                    <label className="block font-bold mb-1" style={{ color: themeSubtext }}>
+                      وزن الخط:
+                    </label>
                     <select
                       value={nameFontWeight}
                       onChange={e => setNameFontWeight(e.target.value as any)}
-                      className="w-full bg-[#022c22] border border-[#065f46] rounded-xl p-1.5 text-xs text-white outline-none"
+                      className="w-full border-2 rounded-xl p-1.5 text-xs font-bold outline-none cursor-pointer"
+                      style={{
+                        backgroundColor: themeInputBg,
+                        borderColor: themeBorder,
+                        color: themeText
+                      }}
                     >
                       <option value="normal">عادي (Normal)</option>
                       <option value="bold">عريض (Bold)</option>
@@ -2696,7 +3233,9 @@ ${occasionText}
 
                 {/* Color Palette */}
                 <div>
-                  <label className="block text-xs font-semibold text-[#86efac] mb-1">لون اسم الطالب:</label>
+                  <label className="block text-xs font-bold mb-1" style={{ color: themeSubtext }}>
+                    لون اسم الطالب:
+                  </label>
                   <div className="flex items-center gap-2">
                     <input
                       type="color"
@@ -2710,8 +3249,11 @@ ${occasionText}
                           key={c}
                           type="button"
                           onClick={() => setNameColor(c)}
-                          style={{ backgroundColor: c }}
-                          className={`w-6 h-6 rounded-full border ${nameColor === c ? 'ring-2 ring-white' : 'border-white/20'}`}
+                          style={{
+                            backgroundColor: c,
+                            boxShadow: nameColor === c ? `0 0 0 2px ${themeCard}, 0 0 0 4px ${themeAccent}` : undefined
+                          }}
+                          className="w-6 h-6 rounded-full border-2 border-slate-300 cursor-pointer transition-transform hover:scale-110"
                         />
                       ))}
                     </div>
@@ -2719,41 +3261,60 @@ ${occasionText}
                 </div>
               </div>
 
-              {/* Date Controls (Optional - Without X/Y sliders) */}
-              <div className="p-4 rounded-2xl bg-[#064e3b]/30 border border-[#065f46] space-y-3">
+              {/* Date Controls */}
+              <div
+                className="p-4 rounded-2xl border-2 space-y-3"
+                style={{
+                  backgroundColor: themeBg,
+                  borderColor: themeBorder
+                }}
+              >
                 <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-300">
-                    <Calendar className="w-4 h-4" />
+                  <div className="flex items-center gap-1.5 text-xs font-black" style={{ color: themeText }}>
+                    <Calendar className="w-4 h-4" style={{ color: themeAccent }} />
                     <span>إظهار التاريخ على الشهادة</span>
                   </div>
                   <input
                     type="checkbox"
                     checked={showDateOnCert}
                     onChange={e => setShowDateOnCert(e.target.checked)}
-                    className="w-4 h-4 rounded text-amber-500 bg-[#022c22] border-[#065f46]"
+                    className="w-4 h-4 rounded cursor-pointer"
+                    style={{ accentColor: themeAccent }}
                   />
                 </div>
 
                 {showDateOnCert && (
                   <div className="space-y-2.5 pt-1 text-xs">
-                    <div className="p-2.5 rounded-xl bg-[#022c22]/80 border border-emerald-500/30 text-[11px] text-emerald-200 flex items-center gap-2">
+                    <div
+                      className="p-2.5 rounded-xl border text-[11px] font-bold flex items-center gap-2"
+                      style={{
+                        backgroundColor: themeCard,
+                        borderColor: themeBorder,
+                        color: themeSubtext
+                      }}
+                    >
                       <span>✋</span>
                       <span>اسحب التاريخ مباشرة على الشهادة وضعه في أي زاوية أو موضع تريده.</span>
                     </div>
                     <div className="grid grid-cols-2 gap-3">
                       <div>
-                        <label className="block text-[#86efac] mb-1">حجم التاريخ ({dateFontSize}px):</label>
+                        <label className="block font-bold mb-1" style={{ color: themeSubtext }}>
+                          حجم التاريخ ({dateFontSize}px):
+                        </label>
                         <input
                           type="range"
                           min={10}
                           max={32}
                           value={dateFontSize}
                           onChange={e => setDateFontSize(Number(e.target.value))}
-                          className="w-full accent-emerald-400"
+                          className="w-full"
+                          style={{ accentColor: themeAccent }}
                         />
                       </div>
                       <div>
-                        <label className="block text-[#86efac] mb-1">لون التاريخ:</label>
+                        <label className="block font-bold mb-1" style={{ color: themeSubtext }}>
+                          لون التاريخ:
+                        </label>
                         <input
                           type="color"
                           value={dateColor}
@@ -2771,11 +3332,11 @@ ${occasionText}
                 type="button"
                 disabled={isSavingTemplate}
                 onClick={handleSaveCustomTemplate}
-                className="w-full py-3.5 px-4 rounded-2xl bg-[#fbbf24] hover:bg-[#f59e0b] disabled:opacity-50 text-[#064e3b] font-black text-sm flex items-center justify-center gap-2 shadow-lg cursor-pointer transition-all active:scale-95"
+                className="duo-btn-orange w-full py-3.5 px-4 rounded-2xl disabled:opacity-50 font-black text-sm flex items-center justify-center gap-2 shadow-lg cursor-pointer"
               >
                 {isSavingTemplate ? (
                   <>
-                    <span className="w-4 h-4 border-2 border-[#064e3b] border-t-transparent rounded-full animate-spin" />
+                    <span className="w-4 h-4 border-2 border-current border-t-transparent rounded-full animate-spin" />
                     <span>جاري حفظ واعتماد النموذج...</span>
                   </>
                 ) : (
@@ -2794,14 +3355,24 @@ ${occasionText}
       {/* SUBTAB 3: MY SAVED TEMPLATES (UP TO 5 PER COMPLEX)                    */}
       {/* ===================================================================== */}
       {activeSubTab === 'templates' && (
-        <div className="bg-[#022c22] p-6 rounded-3xl border border-[#065f46] shadow-xl space-y-6">
-          <div className="flex items-center justify-between pb-4 border-b border-[#065f46]">
+        <div
+          className="duo-card-white p-6 rounded-[32px] border-2 border-b-4 shadow-xl space-y-6"
+          style={{
+            backgroundColor: themeCard,
+            borderColor: themeBorder,
+            borderBottomColor: themeBorderBottom
+          }}
+        >
+          <div
+            className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b"
+            style={{ borderColor: themeBorder }}
+          >
             <div>
-              <h3 className="text-lg font-bold text-white font-heading flex items-center gap-2">
-                <Layers className="w-5 h-5 text-[#fbbf24]" />
+              <h3 className="text-lg font-black font-heading flex items-center gap-2" style={{ color: themeText }}>
+                <Layers className="w-5 h-5" style={{ color: themeAccent }} />
                 <span>نماذج الشهادات الخاصة بالمجمع ({customTemplates.filter(t => !t.isPlatformAiTemplate).length}/5)</span>
               </h3>
-              <p className="text-xs text-[#86efac]/90 mt-1">
+              <p className="text-xs mt-1 font-bold" style={{ color: themeSubtext }}>
                 تظهر هذه النماذج لجميع معلمي ومشرفي المجمع، والنماذج المولدة بالذكاء الاصطناعي لا تُحتسب ضمن الحد الأقصى (5 نماذج).
               </p>
             </div>
@@ -2815,7 +3386,7 @@ ${occasionText}
                   setBuilderName('');
                   setActiveSubTab('builder');
                 }}
-                className="px-4 py-2 rounded-xl bg-[#fbbf24] text-[#064e3b] font-bold text-xs flex items-center gap-1.5 cursor-pointer shadow-md"
+                className="duo-btn-orange px-4 py-2 rounded-2xl font-black text-xs flex items-center gap-1.5 cursor-pointer shadow-md"
               >
                 <Plus className="w-4 h-4" />
                 <span>إضافة نموذج جديد</span>
@@ -2824,18 +3395,33 @@ ${occasionText}
           </div>
 
           {customTemplates.length === 0 ? (
-            <div className="p-12 text-center space-y-3 bg-[#064e3b]/20 rounded-3xl border border-dashed border-[#065f46]">
-              <div className="w-12 h-12 rounded-2xl bg-[#064e3b] text-[#86efac] flex items-center justify-center mx-auto">
+            <div
+              className="p-12 text-center space-y-3 rounded-3xl border-2 border-dashed"
+              style={{
+                backgroundColor: themeBg,
+                borderColor: themeBorder
+              }}
+            >
+              <div
+                className="w-12 h-12 rounded-2xl flex items-center justify-center mx-auto border"
+                style={{
+                  backgroundColor: themeAccentSoft,
+                  color: themeAccentInk,
+                  borderColor: themeAccentSoftBorder
+                }}
+              >
                 <Layers className="w-6 h-6" />
               </div>
-              <h4 className="text-sm font-bold text-white">لا توجد نماذج مخصصة محفوظة بعد</h4>
-              <p className="text-xs text-[#86efac]/70 max-w-md mx-auto">
+              <h4 className="text-sm font-black" style={{ color: themeText }}>
+                لا توجد نماذج مخصصة محفوظة بعد
+              </h4>
+              <p className="text-xs max-w-md mx-auto font-bold" style={{ color: themeSubtext }}>
                 يمكن للمجمع رفع حتى 5 تصاميم شهادات مخصصة تناسب هويته الرسمية واستخدامها فورياً لكافة الحلقات.
               </p>
               <button
                 type="button"
                 onClick={() => setActiveSubTab('builder')}
-                className="px-5 py-2.5 rounded-2xl bg-[#fbbf24] text-[#064e3b] font-black text-xs cursor-pointer shadow-md mt-2"
+                className="duo-btn-orange px-5 py-2.5 rounded-2xl font-black text-xs cursor-pointer shadow-md mt-2"
               >
                 إعداد أول نموذج الآن
               </button>
@@ -2845,31 +3431,44 @@ ${occasionText}
               {customTemplates.map((tpl, idx) => (
                 <div
                   key={tpl.id}
-                  className="bg-[#064e3b]/30 rounded-2xl border border-[#065f46] overflow-hidden flex flex-col shadow-md"
+                  className="duo-card-white rounded-3xl border-2 border-b-4 overflow-hidden flex flex-col shadow-md"
+                  style={{
+                    backgroundColor: themeBg,
+                    borderColor: themeBorder,
+                    borderBottomColor: themeBorderBottom
+                  }}
                 >
-                  <div className="aspect-[1.414/1] bg-black/40 overflow-hidden relative">
+                  <div className="aspect-[1.414/1] bg-slate-900 overflow-hidden relative">
                     <img src={tpl.imageUrl} alt={tpl.name} className="w-full h-full object-cover" />
-                    <span className="absolute top-2 right-2 text-[10px] font-bold bg-black/70 text-amber-300 px-2 py-0.5 rounded-md">
+                    <span
+                      className="absolute top-2 right-2 text-[10px] font-black px-2.5 py-0.5 rounded-lg shadow-sm"
+                      style={{
+                        backgroundColor: themeAccent,
+                        color: themeContrastText
+                      }}
+                    >
                       نموذج #{idx + 1}
                     </span>
                   </div>
 
                   <div className="p-4 flex-1 flex flex-col justify-between gap-3">
                     <div>
-                      <h4 className="font-bold text-sm text-white">{tpl.name}</h4>
-                      <p className="text-[11px] text-[#86efac]/70 mt-0.5">
+                      <h4 className="font-black text-sm" style={{ color: themeText }}>
+                        {tpl.name}
+                      </h4>
+                      <p className="text-[11px] font-bold mt-0.5" style={{ color: themeSubtext }}>
                         أنشأه: {tpl.createdByTeacherName || 'المشرف'} • خط: {tpl.studentNamePosition.fontFamily}
                       </p>
                     </div>
 
-                    <div className="flex items-center gap-2 pt-2 border-t border-[#065f46]/50">
+                    <div className="flex items-center gap-2 pt-2 border-t" style={{ borderColor: themeBorder }}>
                       <button
                         type="button"
                         onClick={() => {
                           setSelectedTemplateId(tpl.id);
                           setActiveSubTab('issue');
                         }}
-                        className="flex-1 py-1.5 rounded-xl bg-[#fbbf24] text-[#064e3b] font-bold text-xs flex items-center justify-center gap-1 cursor-pointer"
+                        className="duo-btn-orange flex-1 py-1.5 px-3 rounded-xl font-black text-xs flex items-center justify-center gap-1 cursor-pointer"
                       >
                         <Award className="w-3.5 h-3.5" />
                         <span>استخدام</span>
@@ -2878,7 +3477,8 @@ ${occasionText}
                       <button
                         type="button"
                         onClick={() => handleEditTemplate(tpl)}
-                        className="p-1.5 rounded-xl bg-[#022c22] hover:bg-[#064e3b] text-[#fbbf24] hover:text-white border border-[#fbbf24]/30 hover:border-[#fbbf24] cursor-pointer transition-colors shadow-sm"
+                        className="duo-btn-white p-1.5 rounded-xl cursor-pointer shadow-sm"
+                        style={{ color: themeAccentInk }}
                         title="تعديل الموضع والخط"
                       >
                         <Edit3 className="w-4 h-4" />
@@ -2887,7 +3487,7 @@ ${occasionText}
                       <button
                         type="button"
                         onClick={() => handleDeleteTemplate(tpl.id, tpl.name)}
-                        className="p-1.5 rounded-xl bg-red-950/60 text-red-300 hover:text-red-100 border border-red-500/40 cursor-pointer"
+                        className="p-1.5 rounded-xl bg-red-50 hover:bg-red-100 text-red-600 border-2 border-red-200 border-b-red-300 cursor-pointer transition-colors"
                         title="حذف هذا النموذج"
                       >
                         <Trash2 className="w-4 h-4" />
@@ -2905,25 +3505,45 @@ ${occasionText}
       {/* GENERATED CERTIFICATES INTERACTIVE PREVIEW & EXPORT MODAL             */}
       {/* ===================================================================== */}
       {isGeneratedModalOpen && targetStudents.length > 0 && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 backdrop-blur-md p-2 sm:p-4 overflow-y-auto">
-          <div className="bg-[#022c22] border-2 border-[#fbbf24]/50 rounded-3xl w-full max-w-5xl max-h-[96vh] flex flex-col shadow-2xl overflow-hidden text-right">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 backdrop-blur-md p-2 sm:p-4 overflow-y-auto">
+          <div
+            className="duo-card-white border-2 border-b-4 rounded-[32px] w-full max-w-5xl max-h-[96vh] flex flex-col shadow-2xl overflow-hidden text-right"
+            style={{
+              backgroundColor: themeCard,
+              borderColor: themeBorder,
+              borderBottomColor: themeBorderBottom
+            }}
+          >
             {/* Modal Top Bar */}
-            <div className="bg-gradient-to-r from-[#064e3b] via-[#022c22] to-[#064e3b] px-6 py-4 border-b border-[#fbbf24]/20 flex flex-wrap items-center justify-between gap-4 shrink-0">
+            <div
+              className="px-6 py-4 border-b-2 flex flex-wrap items-center justify-between gap-4 shrink-0"
+              style={{
+                backgroundColor: themeBg,
+                borderColor: themeBorder
+              }}
+            >
               <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-[#fbbf24]/20 border border-[#fbbf24]/40 text-[#fbbf24] flex items-center justify-center shadow-sm">
+                <div
+                  className="w-10 h-10 rounded-xl border-2 flex items-center justify-center shadow-sm"
+                  style={{
+                    backgroundColor: themeAccentSoft,
+                    borderColor: themeAccentSoftBorder,
+                    color: themeAccentInk
+                  }}
+                >
                   <Award className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="text-base font-bold text-white font-heading">
+                  <h3 className="text-base font-black font-heading" style={{ color: themeText }}>
                     معاينة الشهادات المعتمدة ({targetStudents.length} شهادة)
                   </h3>
-                  <p className="text-[11px] text-[#86efac]">
+                  <p className="text-[11px] font-bold" style={{ color: themeSubtext }}>
                     طالب {previewStudentIndex + 1} من {targetStudents.length}: {targetStudents[previewStudentIndex]?.name}
                   </p>
                 </div>
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 {/* Save Current Student Certificate Button */}
                 <button
                   type="button"
@@ -2934,11 +3554,10 @@ ${occasionText}
                       await handleSaveCertificateForStudent(curStd);
                     }
                   }}
-                  className={`px-3.5 py-1.5 rounded-xl font-bold text-xs flex items-center gap-1.5 shadow-md cursor-pointer transition-all active:scale-95 ${
-                    isCurrentStudentSaved
-                      ? 'bg-[#022c22] text-[#fbbf24] border border-[#fbbf24]'
-                      : 'bg-[#fbbf24] hover:bg-[#f59e0b] text-[#064e3b] border border-[#fbbf24]'
-                  }`}
+                  className={`${
+                    isCurrentStudentSaved ? 'duo-btn-white' : 'duo-btn-orange'
+                  } px-3.5 py-1.5 rounded-xl font-black text-xs flex items-center gap-1.5 cursor-pointer`}
+                  style={isCurrentStudentSaved ? { color: themeAccentInk } : undefined}
                   title="حفظ الشهادة وتوثيقها في الأرشيف"
                 >
                   <CheckCircle2 className="w-4 h-4" />
@@ -2962,7 +3581,7 @@ ${occasionText}
                         await handleSaveCertificateToLibrary(curStd, previewStudentIndex);
                       }
                     }}
-                    className="px-3.5 py-1.5 rounded-xl border-2 border-b-4 border-emerald-400 border-b-emerald-700 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs flex items-center gap-1.5 shadow-md cursor-pointer transition-all active:translate-y-[1px] disabled:opacity-60"
+                    className="px-3.5 py-1.5 rounded-xl border-2 border-b-4 border-emerald-600 border-b-emerald-800 bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs flex items-center gap-1.5 shadow-sm cursor-pointer transition-all active:translate-y-[1px] disabled:opacity-60"
                     title="حفظ الشهادة باسم الطالب في مجلد الشهادات بمكتبة Google Drive"
                   >
                     <BookmarkCheck className="w-4 h-4" />
@@ -2976,7 +3595,7 @@ ${occasionText}
                     type="button"
                     disabled={isSavingToLibrary}
                     onClick={handleSaveAllCertificatesToLibrary}
-                    className="px-3.5 py-1.5 rounded-xl border-2 border-b-4 border-teal-300 border-b-teal-700 bg-teal-400 hover:bg-teal-300 text-slate-950 font-black text-xs flex items-center gap-1.5 cursor-pointer shadow-md transition-all active:translate-y-[1px] disabled:opacity-60"
+                    className="px-3.5 py-1.5 rounded-xl border-2 border-b-4 border-teal-600 border-b-teal-800 bg-teal-600 hover:bg-teal-500 text-white font-black text-xs flex items-center gap-1.5 cursor-pointer shadow-sm transition-all active:translate-y-[1px] disabled:opacity-60"
                     title="حفظ كافة الشهادات بأسماء الطلاب في مجلد الشهادات بمكتبة Google Drive"
                   >
                     <BookmarkCheck className="w-4 h-4" />
@@ -2992,10 +3611,11 @@ ${occasionText}
                     onClick={async () => {
                       await handleSaveAllCertificates();
                     }}
-                    className="px-3.5 py-1.5 rounded-xl bg-[#064e3b] hover:bg-[#064e3b]/80 border border-[#fbbf24]/50 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer shadow-md transition-all active:scale-95"
+                    className="duo-btn-white px-3.5 py-1.5 rounded-xl font-black text-xs flex items-center gap-1.5 cursor-pointer shadow-sm"
+                    style={{ color: themeAccentInk }}
                     title="حفظ كافة الشهادات المعروضة دفعة واحدة"
                   >
-                    <BookmarkCheck className="w-4 h-4 text-[#fbbf24]" />
+                    <BookmarkCheck className="w-4 h-4" />
                     <span>{isSavingCert ? 'جاري الحفظ...' : `حفظ الكل (${targetStudents.length})`}</span>
                   </button>
                 )}
@@ -3004,7 +3624,12 @@ ${occasionText}
                 <button
                   type="button"
                   onClick={() => setIsGeneratedModalOpen(false)}
-                  className="p-2 text-[#86efac] hover:text-white hover:bg-white/10 rounded-xl transition-colors cursor-pointer mr-1"
+                  className="p-2 rounded-xl border-2 transition-colors cursor-pointer mr-1"
+                  style={{
+                    color: themeSubtext,
+                    borderColor: themeBorder,
+                    backgroundColor: themeCard
+                  }}
                   title="إغلاق نافذة المعاينة"
                 >
                   <X className="w-5 h-5" />
@@ -3014,24 +3639,32 @@ ${occasionText}
 
             {/* Students Switcher Pagination Bar (if multiple students) */}
             {targetStudents.length > 1 && (
-              <div className="bg-[#011a14] px-4 py-2 border-b border-[#065f46] flex items-center justify-between gap-3 text-xs overflow-x-auto shrink-0">
+              <div
+                className="px-4 py-2 border-b flex items-center justify-between gap-3 text-xs overflow-x-auto shrink-0"
+                style={{
+                  backgroundColor: themeCard,
+                  borderColor: themeBorder
+                }}
+              >
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
                     disabled={previewStudentIndex === 0}
                     onClick={() => setPreviewStudentIndex(i => Math.max(0, i - 1))}
-                    className="p-1 rounded-lg bg-[#064e3b] disabled:opacity-30 text-white cursor-pointer"
+                    className="duo-btn-white p-1.5 rounded-lg disabled:opacity-35 cursor-pointer"
+                    style={{ color: themeText }}
                   >
                     <ChevronRight className="w-4 h-4" />
                   </button>
-                  <span className="text-[#86efac] font-mono">
+                  <span className="font-mono font-black px-1" style={{ color: themeSubtext }}>
                     {previewStudentIndex + 1} / {targetStudents.length}
                   </span>
                   <button
                     type="button"
                     disabled={previewStudentIndex === targetStudents.length - 1}
                     onClick={() => setPreviewStudentIndex(i => Math.min(targetStudents.length - 1, i + 1))}
-                    className="p-1 rounded-lg bg-[#064e3b] disabled:opacity-30 text-white cursor-pointer"
+                    className="duo-btn-white p-1.5 rounded-lg disabled:opacity-35 cursor-pointer"
+                    style={{ color: themeText }}
                   >
                     <ChevronLeft className="w-4 h-4" />
                   </button>
@@ -3039,34 +3672,53 @@ ${occasionText}
 
                 {/* Student Pills */}
                 <div className="flex items-center gap-1.5 overflow-x-auto py-1">
-                  {targetStudents.map((std, idx) => (
-                    <button
-                      key={std.id}
-                      type="button"
-                      onClick={() => setPreviewStudentIndex(idx)}
-                      className={`px-3 py-1 rounded-xl whitespace-nowrap text-xs font-bold transition-all cursor-pointer ${
-                        previewStudentIndex === idx
-                          ? 'bg-[#fbbf24] text-[#064e3b] font-black'
-                          : 'bg-[#064e3b]/50 text-[#86efac] hover:text-white'
-                      }`}
-                    >
-                      {idx + 1}. {std.name}
-                    </button>
-                  ))}
+                  {targetStudents.map((std, idx) => {
+                    const isCur = previewStudentIndex === idx;
+                    return (
+                      <button
+                        key={std.id}
+                        type="button"
+                        onClick={() => setPreviewStudentIndex(idx)}
+                        className="px-3 py-1 rounded-xl whitespace-nowrap text-xs font-black border-2 transition-all cursor-pointer"
+                        style={
+                          isCur
+                            ? {
+                                backgroundColor: themeAccent,
+                                color: themeContrastText,
+                                borderColor: themeAccent
+                              }
+                            : {
+                                backgroundColor: themeBg,
+                                color: themeText,
+                                borderColor: themeBorder
+                              }
+                        }
+                      >
+                        {idx + 1}. {std.name}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
             )}
 
-            {/* Notification / Status Banner inside Modal (Prominently displays "تم حفظ الشهادة") */}
+            {/* Notification / Status Banner inside Modal */}
             {savedSuccessToast && (
-              <div className="mx-4 sm:mx-6 mt-3 p-3.5 rounded-2xl bg-gradient-to-r from-emerald-900 via-green-800 to-emerald-900 text-white border-2 border-emerald-400 text-sm font-bold flex items-center justify-between gap-3 shadow-2xl animate-fade-in shrink-0">
+              <div
+                className="mx-4 sm:mx-6 mt-3 p-3.5 rounded-2xl border-2 border-b-4 text-sm font-bold flex items-center justify-between gap-3 shadow-lg animate-fade-in shrink-0"
+                style={{
+                  backgroundColor: themeAccent,
+                  borderColor: themeAccentShadow,
+                  color: themeContrastText
+                }}
+              >
                 <div className="flex items-center gap-2.5">
-                  <div className="w-8 h-8 rounded-xl bg-emerald-700/80 border border-emerald-400/60 flex items-center justify-center shrink-0">
-                    <CheckCircle2 className="w-5 h-5 text-[#fbbf24]" />
+                  <div className="w-8 h-8 rounded-xl bg-white/20 flex items-center justify-center shrink-0">
+                    <CheckCircle2 className="w-5 h-5" />
                   </div>
                   <div>
-                    <p className="text-sm font-black text-white">{savedSuccessToast}</p>
-                    <p className="text-[11px] text-emerald-200 font-normal">
+                    <p className="text-sm font-black">{savedSuccessToast}</p>
+                    <p className="text-[11px] opacity-90 font-bold">
                       تم توثيق الشهادة وتأكيد حفظها رسمياً في أرشيف المجمع وسجل الطالب الإلكتروني
                     </p>
                   </div>
@@ -3078,14 +3730,14 @@ ${occasionText}
                       setIsGeneratedModalOpen(false);
                       setActiveSubTab('archive');
                     }}
-                    className="px-3 py-1.5 rounded-xl bg-white/20 hover:bg-white/30 text-white text-xs font-bold transition-all cursor-pointer"
+                    className="px-3 py-1.5 rounded-xl bg-white/20 hover:bg-white/30 text-xs font-black transition-all cursor-pointer"
                   >
                     عرض في الأرشيف
                   </button>
                   <button
                     type="button"
                     onClick={() => setSavedSuccessToast(null)}
-                    className="text-white/80 hover:text-white p-1 cursor-pointer"
+                    className="opacity-85 hover:opacity-100 p-1 cursor-pointer"
                   >
                     <X className="w-4 h-4" />
                   </button>
@@ -3094,7 +3746,10 @@ ${occasionText}
             )}
 
             {/* Certificate Preview Body */}
-            <div className="flex-1 overflow-y-auto p-4 sm:p-6 bg-[#011a14] flex justify-center items-center">
+            <div
+              className="flex-1 overflow-y-auto p-4 sm:p-6 flex justify-center items-center"
+              style={{ backgroundColor: resolvedTheme.isDark ? '#0B131A' : '#E2E8F0' }}
+            >
               {(() => {
                 const curStudent = targetStudents[previewStudentIndex] || targetStudents[0];
                 const halaqahName = curStudent.halaqahName || settings.halaqahName;
@@ -3105,6 +3760,7 @@ ${occasionText}
                 const supervisorTitle = signatureMode === 'custom'
                   ? customSupervisorName
                   : (complexName ? `مشرف ${complexName}` : 'المشرف العام');
+                const isComplexThemeTpl = activeTemplate.type === 'ready' && activeTemplate.data.id === 'platform_emerald_royal';
 
                 return (
                   <div
@@ -3121,9 +3777,9 @@ ${occasionText}
                                 ? '#fffefb'
                                 : (activeTemplate.data.id === 'platform_celestial_sapphire'
                                     ? '#0f172a'
-                                    : (activeComplex?.theme?.primaryColor || '#022c22'))))
+                                    : themeCard)))
                         : '#000000',
-                      borderColor: activeTemplate.data.accentColor || '#fbbf24'
+                      borderColor: isComplexThemeTpl ? themeAccent : (activeTemplate.data.accentColor || '#fbbf24')
                     }}
                   >
                     {/* If Custom Template: Render floating name & date */}
@@ -3175,13 +3831,17 @@ ${occasionText}
                                 <img
                                   src={activeComplex.logoUrl}
                                   alt={complexName}
-                                  className="w-10 h-10 sm:w-11 sm:h-11 object-contain rounded-xl border border-amber-400/50 shadow-md bg-black/20"
+                                  className="w-10 h-10 sm:w-11 sm:h-11 object-contain rounded-xl border shadow-md"
+                                  style={{
+                                    borderColor: `${activeTemplate.data.accentColor}66`,
+                                    backgroundColor: isComplexThemeTpl ? themeBg : 'rgba(0,0,0,0.2)'
+                                  }}
                                 />
                               ) : (
                                 <div
                                   className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl flex items-center justify-center font-black text-sm border shadow-md"
                                   style={{
-                                    backgroundColor: activeComplex?.theme?.cardColor || '#064e3b',
+                                    backgroundColor: isComplexThemeTpl ? themeAccentSoft : '#064e3b',
                                     color: activeTemplate.data.accentColor,
                                     borderColor: activeTemplate.data.accentColor
                                   }}
@@ -3193,7 +3853,7 @@ ${occasionText}
                                 <strong className="text-xs font-heading font-black block" style={{ color: activeTemplate.data.accentColor }}>
                                   {complexName}
                                 </strong>
-                                <span className="text-[9px] opacity-75 block" style={{ color: activeTemplate.data.textColor }}>
+                                <span className="text-[9px] opacity-80 block font-bold" style={{ color: activeTemplate.data.textColor }}>
                                   منظومة الحلقات القرآنية
                                 </span>
                               </div>
@@ -3214,7 +3874,7 @@ ${occasionText}
                                 style={{
                                   color: activeTemplate.data.accentColor,
                                   borderColor: `${activeTemplate.data.accentColor}55`,
-                                  backgroundColor: 'rgba(0,0,0,0.25)'
+                                  backgroundColor: isComplexThemeTpl ? themeAccentSoft : 'rgba(0,0,0,0.25)'
                                 }}
                               >
                                 وثيقة معتمدة
@@ -3260,7 +3920,7 @@ ${occasionText}
                           </p>
 
                           <div
-                            className="text-[11px] sm:text-xs opacity-75 mt-1"
+                            className="text-[11px] sm:text-xs opacity-80 mt-1"
                             style={{ color: activeTemplate.data.textColor }}
                           >
                             الحلقة: <strong className="font-bold">{halaqahName}</strong> • المجمع: <strong className="font-bold">{complexName}</strong>
@@ -3268,7 +3928,10 @@ ${occasionText}
                         </div>
 
                         {/* Footer Details: Signatures, Seal & Date */}
-                        <div className="space-y-3 sm:space-y-4 pt-3 sm:pt-4 border-t border-white/20">
+                        <div
+                          className="space-y-3 sm:space-y-4 pt-3 sm:pt-4 border-t"
+                          style={{ borderColor: isComplexThemeTpl ? themeBorder : 'rgba(255,255,255,0.2)' }}
+                        >
                           {signatureMode !== 'none' && (
                             <div className="flex items-center justify-between px-4 sm:px-6 text-xs sm:text-sm font-bold" style={{ color: activeTemplate.data.textColor }}>
                               <div className="text-right">
@@ -3283,7 +3946,7 @@ ${occasionText}
                             </div>
                           )}
 
-                          <div className="flex items-center justify-between text-[10px] sm:text-[11px] px-2 opacity-80" style={{ color: activeTemplate.data.textColor }}>
+                          <div className="flex items-center justify-between text-[10px] sm:text-[11px] px-2 opacity-85" style={{ color: activeTemplate.data.textColor }}>
                             <span>تاريخ الإصدار: {todayArabic}</span>
 
                             {/* Official Seal badge on ready-made ONLY when stamp is enabled */}
@@ -3310,16 +3973,23 @@ ${occasionText}
 
             {/* Notification / Status Banner */}
             {(copiedNotification || exportStatusText) && (
-              <div className="px-6 py-2.5 bg-emerald-950/90 border-t border-emerald-500/40 text-xs text-emerald-200 flex items-center justify-between gap-3">
+              <div
+                className="px-6 py-2.5 border-t text-xs font-bold flex items-center justify-between gap-3"
+                style={{
+                  backgroundColor: themeAccentSoft,
+                  borderColor: themeAccentSoftBorder,
+                  color: themeAccentInk
+                }}
+              >
                 <div className="flex items-center gap-2">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                  <CheckCircle2 className="w-4 h-4 shrink-0" style={{ color: themeAccent }} />
                   <span>{exportStatusText || copiedNotification}</span>
                 </div>
                 {copiedNotification && (
                   <button
                     type="button"
                     onClick={() => setCopiedNotification(null)}
-                    className="text-emerald-400 hover:text-white cursor-pointer"
+                    className="opacity-75 hover:opacity-100 cursor-pointer"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -3328,7 +3998,13 @@ ${occasionText}
             )}
 
             {/* Modal Bottom Actions Bar */}
-            <div className="p-4 bg-[#022c22] border-t border-[#fbbf24]/20 flex flex-wrap items-center justify-between gap-3 shrink-0">
+            <div
+              className="p-4 border-t-2 flex flex-wrap items-center justify-between gap-3 shrink-0"
+              style={{
+                backgroundColor: themeBg,
+                borderColor: themeBorder
+              }}
+            >
               <div className="flex flex-wrap items-center gap-2">
                 {/* Save Certificate Button */}
                 <button
@@ -3340,11 +4016,10 @@ ${occasionText}
                       await handleSaveCertificateForStudent(curStd);
                     }
                   }}
-                  className={`px-4 py-2.5 rounded-xl font-black text-xs flex items-center gap-1.5 shadow-md cursor-pointer transition-all active:scale-95 ${
-                    isCurrentStudentSaved
-                      ? 'bg-[#022c22] text-[#fbbf24] border border-[#fbbf24]'
-                      : 'bg-[#fbbf24] hover:bg-[#f59e0b] text-[#064e3b] border border-[#fbbf24]'
-                  }`}
+                  className={`${
+                    isCurrentStudentSaved ? 'duo-btn-white' : 'duo-btn-orange'
+                  } px-4 py-2.5 rounded-xl font-black text-xs flex items-center gap-1.5 cursor-pointer`}
+                  style={isCurrentStudentSaved ? { color: themeAccentInk } : undefined}
                   title="حفظ الشهادة وتوثيقها في الأرشيف"
                 >
                   <CheckCircle2 className="w-4 h-4" />
@@ -3368,7 +4043,7 @@ ${occasionText}
                         await handleSaveCertificateToLibrary(curStd, previewStudentIndex);
                       }
                     }}
-                    className="px-4 py-2.5 rounded-xl border-2 border-b-4 border-emerald-400 border-b-emerald-700 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs flex items-center gap-1.5 shadow-md cursor-pointer transition-all active:translate-y-[2px] disabled:opacity-60"
+                    className="px-4 py-2.5 rounded-xl border-2 border-b-4 border-emerald-600 border-b-emerald-800 bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs flex items-center gap-1.5 shadow-sm cursor-pointer transition-all active:translate-y-[1px] disabled:opacity-60"
                     title="حفظ الشهادة باسم الطالب في مجلد الشهادات بمكتبة Google Drive"
                   >
                     <BookmarkCheck className="w-4 h-4" />
@@ -3381,10 +4056,11 @@ ${occasionText}
                   type="button"
                   disabled={isExporting}
                   onClick={() => handleDownloadSinglePNG(targetStudents[previewStudentIndex], previewStudentIndex)}
-                  className="px-4 py-2.5 rounded-xl bg-[#022c22] hover:bg-[#064e3b] disabled:opacity-50 text-[#f0f9f6] hover:text-white border border-[#fbbf24]/40 hover:border-[#fbbf24] font-bold text-xs flex items-center gap-1.5 cursor-pointer transition-all shadow-sm"
+                  className="duo-btn-white px-4 py-2.5 rounded-xl disabled:opacity-50 font-black text-xs flex items-center gap-1.5 cursor-pointer shadow-sm"
+                  style={{ color: themeText }}
                   title="تنزيل الشهادة كصورة PNG عالية الدقة"
                 >
-                  <Download className="w-4 h-4 text-[#fbbf24]" />
+                  <Download className="w-4 h-4" style={{ color: themeAccent }} />
                   <span>تحميل كصورة (PNG)</span>
                 </button>
 
@@ -3393,10 +4069,11 @@ ${occasionText}
                   type="button"
                   disabled={isExporting}
                   onClick={() => handleDownloadSinglePDF(targetStudents[previewStudentIndex], previewStudentIndex)}
-                  className="px-4 py-2.5 rounded-xl bg-[#022c22] hover:bg-[#064e3b] disabled:opacity-50 text-[#fbbf24] hover:text-white border border-[#fbbf24]/40 hover:border-[#fbbf24] font-bold text-xs flex items-center gap-1.5 cursor-pointer transition-all shadow-sm"
+                  className="duo-btn-white px-4 py-2.5 rounded-xl disabled:opacity-50 font-black text-xs flex items-center gap-1.5 cursor-pointer shadow-sm"
+                  style={{ color: themeAccentInk }}
                   title="تنزيل شهادة هذا الطالب كـ PDF منفصل"
                 >
-                  <Printer className="w-4 h-4 text-[#fbbf24]" />
+                  <Printer className="w-4 h-4" style={{ color: themeAccent }} />
                   <span>تنزيل PDF للطالب الحالي</span>
                 </button>
 
@@ -3406,10 +4083,10 @@ ${occasionText}
                     type="button"
                     disabled={isExporting}
                     onClick={handleDownloadAllMergedPDF}
-                    className="px-4 py-2.5 rounded-xl bg-[#fbbf24] hover:bg-[#f59e0b] disabled:opacity-50 text-[#064e3b] border border-[#fbbf24] font-black text-xs flex items-center gap-1.5 cursor-pointer transition-all shadow-md"
+                    className="duo-btn-orange px-4 py-2.5 rounded-xl disabled:opacity-50 font-black text-xs flex items-center gap-1.5 cursor-pointer shadow-md"
                     title="تنزيل كافة الشهادات في ملف PDF واحد مجمع"
                   >
-                    <FileText className="w-4 h-4 text-[#064e3b]" />
+                    <FileText className="w-4 h-4" />
                     <span>تنزيل الكل بملف PDF مجمع ({targetStudents.length})</span>
                   </button>
                 )}
@@ -3421,7 +4098,7 @@ ${occasionText}
                   type="button"
                   disabled={isExporting}
                   onClick={() => handleSendWhatsApp(targetStudents[previewStudentIndex], previewStudentIndex)}
-                  className="px-5 py-2.5 rounded-xl bg-[#25D366] hover:bg-[#20ba59] border border-[#25D366]/40 hover:brightness-105 disabled:opacity-50 text-white font-black text-xs flex items-center gap-1.5 shadow-md cursor-pointer transition-all"
+                  className="px-5 py-2.5 rounded-xl bg-[#25D366] hover:bg-[#20ba59] border-2 border-b-4 border-[#1da851] border-b-[#15803d] disabled:opacity-50 text-white font-black text-xs flex items-center gap-1.5 shadow-md cursor-pointer transition-all"
                   title="إرسال ملف الشهادة PDF مباشرة عبر الواتساب لولي الأمر"
                 >
                   <Send className="w-4 h-4" />
@@ -3435,24 +4112,34 @@ ${occasionText}
 
       {/* In-app Delete Confirmation Modal (100% works in iframes and mobile) */}
       {deleteConfirmModal && deleteConfirmModal.isOpen && (
-        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/85 backdrop-blur-md p-4 animate-fade-in">
-          <div className="bg-[#022c22] border-2 border-red-500/60 rounded-3xl w-full max-w-md p-6 shadow-2xl text-right space-y-4">
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/75 backdrop-blur-md p-4 animate-fade-in">
+          <div
+            className="duo-card-white border-2 border-b-4 border-red-400 rounded-[28px] w-full max-w-md p-6 shadow-2xl text-right space-y-4"
+            style={{ backgroundColor: themeCard }}
+          >
             <div className="flex items-center gap-3">
-              <div className="w-12 h-12 rounded-2xl bg-red-950/80 border border-red-500/50 flex items-center justify-center text-red-400 shrink-0">
+              <div className="w-12 h-12 rounded-2xl bg-red-50 border-2 border-red-200 flex items-center justify-center text-red-600 shrink-0">
                 <Trash2 className="w-6 h-6" />
               </div>
               <div>
-                <h4 className="text-lg font-bold text-white font-heading">
+                <h4 className="text-lg font-black font-heading" style={{ color: themeText }}>
                   {deleteConfirmModal.type === 'template' ? 'تأكيد حذف النموذج المخصص' : 'تأكيد حذف الشهادة'}
                 </h4>
-                <p className="text-xs text-red-300 mt-0.5">
+                <p className="text-xs text-red-600 font-bold mt-0.5">
                   تنبيه: سيتم الحذف نهائياً من قاعدة البيانات والأرشيف
                 </p>
               </div>
             </div>
 
-            <div className="p-3.5 rounded-2xl bg-[#011a14] border border-red-500/20 text-xs text-white/90 leading-relaxed">
-              هل أنت متأكد من رغبتك في حذف <strong className="text-amber-300 font-bold">{deleteConfirmModal.title}</strong>؟
+            <div
+              className="p-3.5 rounded-2xl border-2 text-xs leading-relaxed font-bold"
+              style={{
+                backgroundColor: themeBg,
+                borderColor: themeBorder,
+                color: themeText
+              }}
+            >
+              هل أنت متأكد من رغبتك في حذف <strong className="font-black" style={{ color: themeAccentInk }}>{deleteConfirmModal.title}</strong>؟
             </div>
 
             <div className="flex items-center justify-end gap-3 pt-2">
@@ -3460,7 +4147,8 @@ ${occasionText}
                 type="button"
                 disabled={isDeletingItem}
                 onClick={() => !isDeletingItem && setDeleteConfirmModal(null)}
-                className="px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-white font-medium text-xs cursor-pointer transition-colors disabled:opacity-50"
+                className="duo-btn-white px-4 py-2.5 rounded-xl font-black text-xs cursor-pointer disabled:opacity-50"
+                style={{ color: themeText }}
               >
                 إلغاء الأمر
               </button>
@@ -3468,7 +4156,7 @@ ${occasionText}
                 type="button"
                 disabled={isDeletingItem}
                 onClick={confirmDeleteAction}
-                className="px-5 py-2.5 rounded-xl bg-red-600 hover:bg-red-500 disabled:bg-red-800 disabled:opacity-75 text-white font-bold text-xs flex items-center gap-1.5 shadow-lg shadow-red-900/40 cursor-pointer transition-all active:scale-95"
+                className="px-5 py-2.5 rounded-xl bg-red-600 hover:bg-red-500 border-2 border-b-4 border-red-700 disabled:opacity-75 text-white font-black text-xs flex items-center gap-1.5 shadow-md cursor-pointer transition-all active:translate-y-0.5"
               >
                 {isDeletingItem ? (
                   <>
@@ -3489,30 +4177,50 @@ ${occasionText}
 
       {/* Success Popup Modal for Custom Template Addition */}
       {savedTemplateModal && savedTemplateModal.isOpen && (
-        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/85 backdrop-blur-md p-4 animate-fadeIn">
-          <div className="relative bg-gradient-to-b from-[#064e3b] to-[#022c22] border-2 border-[#fbbf24] rounded-3xl w-full max-w-md p-6 sm:p-7 shadow-2xl text-center space-y-4">
+        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-950/75 backdrop-blur-md p-4 animate-fadeIn">
+          <div
+            className="duo-card-white relative border-2 border-b-4 rounded-[32px] w-full max-w-md p-6 sm:p-7 shadow-2xl text-center space-y-4"
+            style={{
+              backgroundColor: themeCard,
+              borderColor: themeAccent,
+              borderBottomColor: themeAccentShadow
+            }}
+          >
             {/* Top Close 'X' Button */}
             <button
               type="button"
               onClick={() => setSavedTemplateModal(null)}
-              className="absolute top-4 left-4 w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 text-[#86efac] hover:text-white flex items-center justify-center cursor-pointer transition-colors"
+              className="absolute top-4 left-4 w-8 h-8 rounded-full border-2 flex items-center justify-center cursor-pointer transition-colors"
+              style={{
+                backgroundColor: themeBg,
+                borderColor: themeBorder,
+                color: themeSubtext
+              }}
               title="إغلاق"
             >
               <X className="w-4 h-4" />
             </button>
 
             {/* Emblem / Badge */}
-            <div className="w-16 h-16 rounded-3xl bg-gradient-to-tr from-amber-500 to-amber-300 text-[#064e3b] flex items-center justify-center mx-auto shadow-xl shadow-amber-950/50 border-2 border-[#fbbf24]">
+            <div
+              className="w-16 h-16 rounded-3xl flex items-center justify-center mx-auto shadow-md border-2 border-b-4"
+              style={{
+                backgroundColor: themeAccent,
+                color: themeContrastText,
+                borderColor: themeAccent,
+                borderBottomColor: themeAccentShadow
+              }}
+            >
               <Award className="w-9 h-9" />
             </div>
 
             {/* Title & Description */}
             <div className="space-y-2">
-              <h3 className="text-xl font-bold text-white font-heading">
+              <h3 className="text-xl font-black font-heading" style={{ color: themeText }}>
                 لقد تمت إضافة النموذج بنجاح! 🎉
               </h3>
-              <p className="text-xs text-[#86efac]/90 leading-relaxed px-2">
-                تم اعتماد وحفظ قالب الشهادة الخاص بالمجمع <strong className="text-amber-300 font-bold">"{savedTemplateModal.templateName}"</strong> بنجاح، ويمكنك الآن الانتقال لمعاينته وإصدار شهادات الطلاب باستخدامه فورياً.
+              <p className="text-xs leading-relaxed px-2 font-bold" style={{ color: themeSubtext }}>
+                تم اعتماد وحفظ قالب الشهادة الخاص بالمجمع <strong className="font-black" style={{ color: themeAccentInk }}>"{savedTemplateModal.templateName}"</strong> بنجاح، ويمكنك الآن الانتقال لمعاينته وإصدار شهادات الطلاب باستخدامه فورياً.
               </p>
             </div>
 
@@ -3525,7 +4233,7 @@ ${occasionText}
                   setSavedTemplateModal(null);
                   setActiveSubTab('issue');
                 }}
-                className="w-full sm:flex-1 py-3 px-4 rounded-xl bg-[#fbbf24] hover:bg-[#f59e0b] text-[#064e3b] font-black text-xs flex items-center justify-center gap-2 shadow-lg shadow-amber-950/40 cursor-pointer transition-all active:scale-95"
+                className="duo-btn-orange w-full sm:flex-1 py-3 px-4 rounded-xl font-black text-xs flex items-center justify-center gap-2 shadow-md cursor-pointer"
               >
                 <Eye className="w-4 h-4" />
                 <span>انتقل لرؤية النموذج</span>
@@ -3533,7 +4241,8 @@ ${occasionText}
               <button
                 type="button"
                 onClick={() => setSavedTemplateModal(null)}
-                className="w-full sm:w-auto py-3 px-4 rounded-xl bg-white/10 hover:bg-white/20 text-white font-bold text-xs cursor-pointer transition-colors"
+                className="duo-btn-white w-full sm:w-auto py-3 px-4 rounded-xl font-black text-xs cursor-pointer"
+                style={{ color: themeText }}
               >
                 البقاء هنا
               </button>
@@ -3544,33 +4253,53 @@ ${occasionText}
 
       {/* Success Popup Modal for Issued / Saved Certificate in Archive */}
       {savedPopupModal && savedPopupModal.isOpen && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/85 backdrop-blur-md p-4 animate-fadeIn">
-          <div className="relative bg-gradient-to-b from-[#064e3b] to-[#022c22] border-2 border-[#fbbf24] rounded-3xl w-full max-w-md p-6 sm:p-7 shadow-2xl text-center space-y-4">
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/75 backdrop-blur-md p-4 animate-fadeIn">
+          <div
+            className="duo-card-white relative border-2 border-b-4 rounded-[32px] w-full max-w-md p-6 sm:p-7 shadow-2xl text-center space-y-4"
+            style={{
+              backgroundColor: themeCard,
+              borderColor: themeAccent,
+              borderBottomColor: themeAccentShadow
+            }}
+          >
             {/* Top Close 'X' Button */}
             <button
               type="button"
               onClick={() => setSavedPopupModal(null)}
-              className="absolute top-4 left-4 w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 text-[#86efac] hover:text-white flex items-center justify-center cursor-pointer transition-colors"
+              className="absolute top-4 left-4 w-8 h-8 rounded-full border-2 flex items-center justify-center cursor-pointer transition-colors"
+              style={{
+                backgroundColor: themeBg,
+                borderColor: themeBorder,
+                color: themeSubtext
+              }}
               title="إغلاق"
             >
               <X className="w-4 h-4" />
             </button>
 
             {/* Emblem / Badge */}
-            <div className="w-16 h-16 rounded-3xl bg-gradient-to-tr from-amber-500 to-amber-300 text-[#064e3b] flex items-center justify-center mx-auto shadow-xl shadow-amber-950/50 border-2 border-[#fbbf24]">
+            <div
+              className="w-16 h-16 rounded-3xl flex items-center justify-center mx-auto shadow-md border-2 border-b-4"
+              style={{
+                backgroundColor: themeAccent,
+                color: themeContrastText,
+                borderColor: themeAccent,
+                borderBottomColor: themeAccentShadow
+              }}
+            >
               <BookmarkCheck className="w-9 h-9" />
             </div>
 
             {/* Title & Description */}
             <div className="space-y-2">
-              <h3 className="text-xl font-bold text-white font-heading">
+              <h3 className="text-xl font-black font-heading" style={{ color: themeText }}>
                 تم حفظ الشهادة وتوثيقها في الأرشيف! 📜
               </h3>
-              <p className="text-xs text-[#86efac]/90 leading-relaxed px-2">
+              <p className="text-xs leading-relaxed px-2 font-bold" style={{ color: themeSubtext }}>
                 {savedPopupModal.count && savedPopupModal.count > 1 ? (
-                  <>تم حفظ وتوثيق <strong className="text-amber-300 font-bold">({savedPopupModal.count}) شهادة</strong> بنجاح في أرشيف المجمع الدائم، وتم تحديث السجل فورياً دون الحاجة لتحديث الصفحة.</>
+                  <>تم حفظ وتوثيق <strong className="font-black" style={{ color: themeAccentInk }}>({savedPopupModal.count}) شهادة</strong> بنجاح في أرشيف المجمع الدائم، وتم تحديث السجل فورياً دون الحاجة لتحديث الصفحة.</>
                 ) : (
-                  <>تم حفظ وتوثيق شهادة الطالب <strong className="text-amber-300 font-bold">"{savedPopupModal.studentName || 'المحدد'}"</strong> بنجاح في أرشيف المجمع الدائم، وتم تحديث السجل فورياً.</>
+                  <>تم حفظ وتوثيق شهادة الطالب <strong className="font-black" style={{ color: themeAccentInk }}>"{savedPopupModal.studentName || 'المحدد'}"</strong> بنجاح في أرشيف المجمع الدائم، وتم تحديث السجل فورياً.</>
                 )}
               </p>
             </div>
@@ -3584,7 +4313,7 @@ ${occasionText}
                   setIsGeneratedModalOpen(false);
                   setActiveSubTab('archive');
                 }}
-                className="w-full sm:flex-1 py-3 px-4 rounded-xl bg-[#fbbf24] hover:bg-[#f59e0b] text-[#064e3b] font-black text-xs flex items-center justify-center gap-2 shadow-lg shadow-amber-950/40 cursor-pointer transition-all active:scale-95"
+                className="duo-btn-orange w-full sm:flex-1 py-3 px-4 rounded-xl font-black text-xs flex items-center justify-center gap-2 shadow-md cursor-pointer"
               >
                 <BookmarkCheck className="w-4 h-4" />
                 <span>انتقل إلى سجل الأرشيف</span>
@@ -3592,7 +4321,8 @@ ${occasionText}
               <button
                 type="button"
                 onClick={() => setSavedPopupModal(null)}
-                className="w-full sm:w-auto py-3 px-4 rounded-xl bg-white/10 hover:bg-white/20 text-white font-bold text-xs cursor-pointer transition-colors"
+                className="duo-btn-white w-full sm:w-auto py-3 px-4 rounded-xl font-black text-xs cursor-pointer"
+                style={{ color: themeText }}
               >
                 متابعة المعاينة
               </button>

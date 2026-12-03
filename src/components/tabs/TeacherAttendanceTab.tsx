@@ -46,7 +46,7 @@ import {
 } from '../../types';
 import { OmranDataService, requestCloudSyncRefresh } from '../../lib/firebase';
 import { triggerComplexThemePulse } from '../../utils/highlightHelper';
-import { darkenHex, lightenHex, getContrastTextColor, applyComplexThemeToDOM } from '../../lib/themeUtils';
+import { resolveLightTheme } from '../../lib/themeUtils';
 
 export const toArabicDigits = (val: string | number | undefined | null): string => {
   if (val === undefined || val === null) return '';
@@ -109,24 +109,23 @@ export const TeacherAttendanceTab: React.FC<TeacherAttendanceTabProps> = ({
   const todayStr = new Date().toISOString().split('T')[0];
   const [isSavingToLibrary, setIsSavingToLibrary] = useState(false);
 
-  const themePrimary = activeComplex?.theme?.primaryColor || '#131f24';
-  const themeSecondary = activeComplex?.theme?.secondaryColor || '#1b2e35';
-  const themeCard = activeComplex?.theme?.cardColor || activeComplex?.theme?.surfaceColor || '#203843';
-  const themeBg = activeComplex?.theme?.backgroundColor || '#131f24';
-  const themeAccent = activeComplex?.theme?.accentColor || '#ffc800';
-  const themeAccentShadow = darkenHex(themeAccent, 0.28);
-  const themeCardShadow = darkenHex(themeCard, 0.35);
-  const themeBorder = lightenHex(themeCard, 0.18);
-  const themeBorderBottom = darkenHex(themeCard, 0.35);
-  const themeText = activeComplex?.theme?.textColor || '#ffffff';
-  const themeSubtext = activeComplex?.theme?.subtextColor || lightenHex(themeAccent, 0.25);
-  const themeContrastText = getContrastTextColor(themeAccent);
-
-  useEffect(() => {
-    if (activeComplex?.theme) {
-      applyComplexThemeToDOM(activeComplex.theme, true);
-    }
-  }, [activeComplex?.theme]);
+  const resolvedTheme = useMemo(
+    () => resolveLightTheme(activeComplex?.theme),
+    [activeComplex?.theme]
+  );
+  const themePrimary = resolvedTheme.primary;
+  const themeSecondary = resolvedTheme.secondary;
+  const themeCard = resolvedTheme.card;
+  const themeAccent = resolvedTheme.accent;
+  const themeAccentShadow = resolvedTheme.accentShadow;
+  const themeAccentSoft = resolvedTheme.accentSoft;
+  const themeAccentSoftBorder = resolvedTheme.accentSoftBorder;
+  const themeAccentInk = resolvedTheme.accentInk;
+  const themeBorder = resolvedTheme.border;
+  const themeBorderBottom = resolvedTheme.cardShadow;
+  const themeText = resolvedTheme.text;
+  const themeSubtext = resolvedTheme.subtext;
+  const themeContrastText = resolvedTheme.accentText;
 
   useEffect(() => {
     if (initialHighlightId) {
@@ -1431,11 +1430,22 @@ export const TeacherAttendanceTab: React.FC<TeacherAttendanceTabProps> = ({
             initial={{ opacity: 0, y: -15, scale: 0.95 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -15, scale: 0.95 }}
-            className={`p-4 rounded-2xl text-xs sm:text-sm font-bold flex items-center gap-2.5 shadow-xl border ${
+            className="p-4 rounded-2xl text-xs sm:text-sm font-bold flex items-center gap-2.5 shadow-xl border-2 border-b-4"
+            style={
               toastMessage.type === 'success'
-                ? 'bg-amber-400 text-[#064e3b] border-amber-300'
-                : 'bg-red-600 text-white border-red-500'
-            }`}
+                ? {
+                    backgroundColor: themeAccent,
+                    color: themeContrastText,
+                    borderColor: themeAccent,
+                    borderBottomColor: themeAccentShadow
+                  }
+                : {
+                    backgroundColor: '#DC2626',
+                    color: '#FFFFFF',
+                    borderColor: '#DC2626',
+                    borderBottomColor: '#991B1B'
+                  }
+            }
           >
             {toastMessage.type === 'success' ? (
               <CheckCircle2 className="w-5 h-5 shrink-0" />
@@ -1470,15 +1480,15 @@ export const TeacherAttendanceTab: React.FC<TeacherAttendanceTabProps> = ({
           </div>
           <div>
             <div className="flex items-center gap-2 flex-wrap">
-              <h2 className="text-lg sm:text-xl font-black text-white font-heading">
+              <h2 className="text-lg sm:text-xl font-black font-heading" style={{ color: themeText }}>
                 نظام تحضير المعلمين الذكي
               </h2>
               <span
                 className="text-xs px-2.5 py-0.5 rounded-full font-bold border"
                 style={{
-                  backgroundColor: `${themeAccent}25`,
-                  color: themeAccent,
-                  borderColor: `${themeAccent}60`
+                  backgroundColor: themeAccentSoft,
+                  color: themeAccentInk,
+                  borderColor: themeAccentSoftBorder
                 }}
               >
                 {mosques.length} {mosques.length === 1 ? 'جامع مسجل' : 'جوامع مسجلة'}
@@ -1497,7 +1507,7 @@ export const TeacherAttendanceTab: React.FC<TeacherAttendanceTabProps> = ({
                 </span>
               )}
             </div>
-            <p className="text-xs text-slate-300 mt-1 font-bold">
+            <p className="text-xs mt-1 font-bold" style={{ color: themeSubtext }}>
               إدارة فترات الدوام والمناوبات، وتعيين الجوامع والمعلمين، والتحضير السلس بضغطة زر
             </p>
           </div>
@@ -1505,9 +1515,9 @@ export const TeacherAttendanceTab: React.FC<TeacherAttendanceTabProps> = ({
 
         {/* Navigation Tabs */}
         <div
-          className="flex items-center gap-1.5 p-1.5 rounded-2xl border flex-wrap"
+          className="flex items-center gap-1.5 p-1.5 rounded-2xl border-2 flex-wrap"
           style={{
-            backgroundColor: themePrimary,
+            backgroundColor: resolvedTheme.bg,
             borderColor: themeBorder
           }}
         >
@@ -1530,7 +1540,7 @@ export const TeacherAttendanceTab: React.FC<TeacherAttendanceTabProps> = ({
                       }
                     : {
                         backgroundColor: 'transparent',
-                        color: '#cbd5e1',
+                        color: themeSubtext,
                         borderColor: 'transparent',
                         borderBottomColor: 'transparent'
                       }
@@ -1557,7 +1567,7 @@ export const TeacherAttendanceTab: React.FC<TeacherAttendanceTabProps> = ({
                       }
                     : {
                         backgroundColor: 'transparent',
-                        color: '#cbd5e1',
+                        color: themeSubtext,
                         borderColor: 'transparent',
                         borderBottomColor: 'transparent'
                       }
@@ -1584,7 +1594,7 @@ export const TeacherAttendanceTab: React.FC<TeacherAttendanceTabProps> = ({
                       }
                     : {
                         backgroundColor: 'transparent',
-                        color: '#cbd5e1',
+                        color: themeSubtext,
                         borderColor: 'transparent',
                         borderBottomColor: 'transparent'
                       }
@@ -1613,7 +1623,7 @@ export const TeacherAttendanceTab: React.FC<TeacherAttendanceTabProps> = ({
                   }
                 : {
                     backgroundColor: 'transparent',
-                    color: '#cbd5e1',
+                    color: themeSubtext,
                     borderColor: 'transparent',
                     borderBottomColor: 'transparent'
                   }
@@ -1671,10 +1681,10 @@ export const TeacherAttendanceTab: React.FC<TeacherAttendanceTabProps> = ({
   <style>
     body { font-family: 'Tajawal', 'Cairo', sans-serif; direction: rtl; padding: 28px; background: #f8fafc; color: #0f172a; }
     .box { max-width: 960px; margin: 0 auto; background: #fff; border-radius: 20px; border: 2px solid #cbd5e1; padding: 24px; }
-    h1 { margin: 0 0 6px; color: #064e3b; font-size: 22px; }
+    h1 { margin: 0 0 6px; color: ${themeAccentInk}; font-size: 22px; }
     .meta { color: #475569; font-size: 13px; margin-bottom: 18px; }
     table { width: 100%; border-collapse: collapse; font-size: 13px; }
-    th { background: #064e3b; color: #fbbf24; padding: 10px; border: 1px solid #064e3b; text-align: right; }
+    th { background: ${themeAccent}; color: ${themeContrastText}; padding: 10px; border: 1px solid ${themeAccent}; text-align: right; }
     td { padding: 8px 10px; border: 1px solid #cbd5e1; }
     tr:nth-child(even) td { background: #f8fafc; }
   </style>
@@ -2307,8 +2317,8 @@ export const TeacherAttendanceTab: React.FC<TeacherAttendanceTabProps> = ({
                   <span
                     className="font-mono text-[11px] px-1.5 py-0.5 rounded-md opacity-90"
                     style={{
-                      backgroundColor: themePrimary,
-                      color: themeAccent
+                      backgroundColor: themeAccentSoft,
+                      color: themeAccentInk
                     }}
                   >
                     {selectedDate}
@@ -2651,13 +2661,13 @@ export const TeacherAttendanceTab: React.FC<TeacherAttendanceTabProps> = ({
                                         status === 'حاضر'
                                           ? dynamicInfo.didNotCheckOut
                                             ? 'duo-att-chip-accent'
-                                            : 'bg-[#58cc02]/15 text-[#89e219] border-[#58cc02] border-b-[#46a302]'
+                                            : 'duo-att-chip-present'
                                           : status === 'متأخر'
-                                          ? 'bg-[#ff9600]/15 text-[#ffb84d] border-[#ff9600] border-b-[#e68300]'
+                                          ? 'duo-att-chip-late'
                                           : status === 'معتذر'
                                           ? 'duo-att-chip-accent'
                                           : status === 'غائب'
-                                          ? 'bg-[#ff4b4b]/15 text-[#ff8787] border-[#ff4b4b] border-b-[#ea2b2b]'
+                                          ? 'duo-att-chip-absent'
                                           : 'duo-att-chip-empty'
                                       }`}
                                     >
@@ -3211,7 +3221,7 @@ export const TeacherAttendanceTab: React.FC<TeacherAttendanceTabProps> = ({
                 {/* Mosque Name */}
                 <div className="space-y-1.5">
                   <label className="duo-complex-subtext text-xs font-black block">
-                    اسم الجامع أو المسجد: <span className="text-red-400">*</span>
+                    اسم الجامع أو المسجد: <span className="text-red-500">*</span>
                   </label>
                   <div className="duo-complex-search-dock">
                     <span className="duo-complex-search-icon-badge">
@@ -3346,7 +3356,7 @@ export const TeacherAttendanceTab: React.FC<TeacherAttendanceTabProps> = ({
                       className={`p-2.5 rounded-xl text-xs font-black flex items-center gap-2 border-2 border-b-4 ${
                         gpsCaptureMsg.type === 'success'
                           ? 'duo-att-chip-accent'
-                          : 'bg-red-500/20 text-red-200 border-red-500/50'
+                          : 'bg-red-50 text-red-700 border-red-300 border-b-red-400'
                       }`}
                     >
                       {gpsCaptureMsg.type === 'success' ? (
@@ -3433,7 +3443,7 @@ export const TeacherAttendanceTab: React.FC<TeacherAttendanceTabProps> = ({
                 {/* 1. Shift Name (3D Dock + Quick Preset Options) */}
                 <div className="space-y-2">
                   <label className="duo-complex-subtext text-xs font-black block">
-                    اسم الفترة: <span className="text-red-400">*</span>
+                    اسم الفترة: <span className="text-red-500">*</span>
                   </label>
                   <div className="duo-complex-search-dock">
                     <span className="duo-complex-search-icon-badge">
@@ -3483,7 +3493,7 @@ export const TeacherAttendanceTab: React.FC<TeacherAttendanceTabProps> = ({
                 {/* 2. Shift Type Toggle (حضورية أو عن بعد) — 100% Active Complex Theme */}
                 <div className="space-y-2">
                   <label className="duo-complex-subtext text-xs font-black block">
-                    نوع الحلقة / الدوام: <span className="text-red-400">*</span>
+                    نوع الحلقة / الدوام: <span className="text-red-500">*</span>
                   </label>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     <button
@@ -3525,7 +3535,7 @@ export const TeacherAttendanceTab: React.FC<TeacherAttendanceTabProps> = ({
                       <label className="duo-complex-subtext text-xs font-black flex items-center gap-1.5">
                         <Building2 className="w-4 h-4" style={{ color: themeAccent }} />
                         <span>
-                          الجامع المخصص لهذه الفترة: <span className="text-red-400">*</span>
+                          الجامع المخصص لهذه الفترة: <span className="text-red-500">*</span>
                         </span>
                       </label>
 
