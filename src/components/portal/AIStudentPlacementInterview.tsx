@@ -77,13 +77,61 @@ interface AkmalEvalResponse {
 
 function normalizeTailCheck(s: string): string {
   return (s || '')
-    .replace(/[\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06ED]/g, '')
-    .replace(/[أإآٱ]/g, 'ا')
+    .replace(/[\u06E1\u06DF\u06E0\u06D6-\u06ED\u0610-\u061A\u0640\u200B-\u200F\uFEFF\u00A0]/g, '')
+    .replace(/و\u0670/g, 'ا')
+    .replace(/\u0670/g, 'ا')
+    .replace(/[\u064B-\u065F]/g, '')
+    .replace(/[أإآٱؤئء]/g, 'ا')
     .replace(/ى/g, 'ي')
     .replace(/ة/g, 'ه')
     .replace(/[^\u0621-\u064A\s]/g, '')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+function encodeMono16kWavBlob(chunks: Float32Array[], sourceSampleRate: number): Blob {
+  let totalLen = 0;
+  for (const c of chunks) totalLen += c.length;
+  const merged = new Float32Array(totalLen);
+  let offset = 0;
+  for (const c of chunks) {
+    merged.set(c, offset);
+    offset += c.length;
+  }
+
+  const targetRate = 16000;
+  const ratio = sourceSampleRate > targetRate ? sourceSampleRate / targetRate : 1;
+  const outLength = Math.max(1, Math.floor(merged.length / ratio));
+  const buffer = new ArrayBuffer(44 + outLength * 2);
+  const view = new DataView(buffer);
+
+  const writeStr = (pos: number, str: string) => {
+    for (let i = 0; i < str.length; i++) view.setUint8(pos + i, str.charCodeAt(i));
+  };
+
+  writeStr(0, 'RIFF');
+  view.setUint32(4, 36 + outLength * 2, true);
+  writeStr(8, 'WAVE');
+  writeStr(12, 'fmt ');
+  view.setUint32(16, 16, true); // PCM chunk size
+  view.setUint16(20, 1, true);  // PCM format
+  view.setUint16(22, 1, true);  // Mono
+  view.setUint32(24, ratio === 1 ? sourceSampleRate : targetRate, true);
+  view.setUint32(28, (ratio === 1 ? sourceSampleRate : targetRate) * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeStr(36, 'data');
+  view.setUint32(40, outLength * 2, true);
+
+  let byteOffset = 44;
+  for (let i = 0; i < outLength; i++) {
+    const srcIdx = Math.min(merged.length - 1, Math.floor(i * ratio));
+    const clamped = Math.max(-1, Math.min(1, merged[srcIdx]));
+    view.setInt16(byteOffset, clamped < 0 ? clamped * 0x8000 : clamped * 0x7fff, true);
+    byteOffset += 2;
+  }
+
+  return new Blob([buffer], { type: 'audio/wav' });
 }
 
 export const AIStudentPlacementInterview: React.FC<AIStudentPlacementInterviewProps> = ({
@@ -121,6 +169,7 @@ export const AIStudentPlacementInterview: React.FC<AIStudentPlacementInterviewPr
   const [isEvaluatingVoice, setIsEvaluatingVoice] = useState<boolean>(false);
   const [liveTranscript, setLiveTranscript] = useState<string>('');
   const [voiceStatusNote, setVoiceStatusNote] = useState<string>('');
+  const [micLevel, setMicLevel] = useState<number>(0);
 
   // Background submission & Anti-Cheat state
   const [antiCheatReason, setAntiCheatReason] = useState<string>('');
@@ -129,7 +178,13 @@ export const AIStudentPlacementInterview: React.FC<AIStudentPlacementInterviewPr
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
+  const pcmChunksRef = useRef<Float32Array[]>([]);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const audioProcessorRef = useRef<ScriptProcessorNode | null>(null);
+  const audioSourceRef = useRef<MediaStreamAudioSourceNode | null>(null);
+  const maxMicLevelRef = useRef<number>(0);
   const recognitionRef = useRef<any>(null);
+  const committedTranscriptRef = useRef<string>('');
   const liveTranscriptRef = useRef<string>('');
   const isRecordingRef = useRef<boolean>(false);
   const activeVoiceTargetRef = useRef<{
@@ -194,6 +249,24 @@ export const AIStudentPlacementInterview: React.FC<AIStudentPlacementInterviewPr
     };
   }, []);
 
+  const cleanupAudioGraph = () => {
+    setMicLevel(0);
+    try {
+      audioProcessorRef.current?.disconnect();
+    } catch {}
+    audioProcessorRef.current = null;
+    try {
+      audioSourceRef.current?.disconnect();
+    } catch {}
+    audioSourceRef.current = null;
+    try {
+      if (audioCtxRef.current && audioCtxRef.current.state !== 'closed') {
+        audioCtxRef.current.close().catch(() => {});
+      }
+    } catch {}
+    audioCtxRef.current = null;
+  };
+
   const stopVoiceCaptureOnly = () => {
     isRecordingRef.current = false;
     setIsRecording(false);
@@ -201,6 +274,7 @@ export const AIStudentPlacementInterview: React.FC<AIStudentPlacementInterviewPr
       recognitionRef.current?.stop();
     } catch {}
     recognitionRef.current = null;
+    cleanupAudioGraph();
     try {
       if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
         mediaRecorderRef.current.stop();
@@ -277,7 +351,7 @@ export const AIStudentPlacementInterview: React.FC<AIStudentPlacementInterviewPr
       let mimeType: string | undefined;
 
       if (audioBlob && audioBlob.size > 400) {
-        mimeType = audioBlob.type || 'audio/webm';
+        mimeType = ((audioBlob.type || 'audio/wav').split(';')[0] || 'audio/wav').trim();
         audioBase64 = await new Promise<string>((resolve) => {
           const reader = new FileReader();
           reader.onloadend = () => {
@@ -288,6 +362,12 @@ export const AIStudentPlacementInterview: React.FC<AIStudentPlacementInterviewPr
           reader.onerror = () => resolve('');
           reader.readAsDataURL(audioBlob);
         });
+      }
+
+      if (!audioBase64 && !transcriptText.trim()) {
+        setVoiceStatusNote('لم يتم التقاط صوت أو نص واضح من الميكروفون — يرجى السماح بالمايك وإعادة التلاوة.');
+        setIsEvaluatingVoice(false);
+        return;
       }
 
       const res = await fetch(ApiConfig.getEndpoint('/api/placement/evaluate-recitation'), {
@@ -339,6 +419,10 @@ export const AIStudentPlacementInterview: React.FC<AIStudentPlacementInterviewPr
   const handleStopRecordingAndEvaluate = () => {
     const target = activeVoiceTargetRef.current;
     const finalTranscript = liveTranscriptRef.current;
+    const capturedSampleRate = audioCtxRef.current?.sampleRate || 48000;
+    const capturedPcm = [...pcmChunksRef.current];
+    const peakMic = maxMicLevelRef.current;
+
     isRecordingRef.current = false;
     setIsRecording(false);
 
@@ -346,32 +430,48 @@ export const AIStudentPlacementInterview: React.FC<AIStudentPlacementInterviewPr
       recognitionRef.current?.stop();
     } catch {}
     recognitionRef.current = null;
+    cleanupAudioGraph();
+
+    const finalizeWithAudio = (recorderFallbackBlob: Blob | null) => {
+      try {
+        streamRef.current?.getTracks().forEach(t => t.stop());
+      } catch {}
+      streamRef.current = null;
+
+      let chosenBlob: Blob | null = null;
+      if (capturedPcm.length > 0 && peakMic >= 1) {
+        chosenBlob = encodeMono16kWavBlob(capturedPcm, capturedSampleRate);
+      } else if (recorderFallbackBlob && recorderFallbackBlob.size > 400) {
+        chosenBlob = recorderFallbackBlob;
+      } else if (capturedPcm.length > 0) {
+        chosenBlob = encodeMono16kWavBlob(capturedPcm, capturedSampleRate);
+      }
+      pcmChunksRef.current = [];
+
+      if (!target) return;
+      if (peakMic < 1 && !finalTranscript.trim() && (!chosenBlob || chosenBlob.size < 1200)) {
+        setVoiceStatusNote('لم نرصد صوتاً من الميكروفون — تأكد من رفع مستوى المايك أو عدم كتمه ثم أعد التلاوة.');
+        return;
+      }
+      evaluateCapturedVoice(target, chosenBlob, finalTranscript);
+    };
 
     const recorder = mediaRecorderRef.current;
     if (recorder && recorder.state !== 'inactive') {
       recorder.onstop = () => {
         const chunks = [...audioChunksRef.current];
         audioChunksRef.current = [];
-        try {
-          streamRef.current?.getTracks().forEach(t => t.stop());
-        } catch {}
-        streamRef.current = null;
-        const blob = chunks.length > 0 ? new Blob(chunks, { type: recorder.mimeType || 'audio/webm' }) : null;
-        if (target) {
-          evaluateCapturedVoice(target, blob, finalTranscript);
-        }
+        const cleanType = ((recorder.mimeType || 'audio/webm').split(';')[0] || 'audio/webm').trim();
+        const fallbackBlob = chunks.length > 0 ? new Blob(chunks, { type: cleanType }) : null;
+        finalizeWithAudio(fallbackBlob);
       };
       try {
         recorder.stop();
       } catch {
-        if (target) evaluateCapturedVoice(target, null, finalTranscript);
+        finalizeWithAudio(null);
       }
-    } else if (target) {
-      try {
-        streamRef.current?.getTracks().forEach(t => t.stop());
-      } catch {}
-      streamRef.current = null;
-      evaluateCapturedVoice(target, null, finalTranscript);
+    } else {
+      finalizeWithAudio(null);
     }
   };
 
@@ -384,49 +484,110 @@ export const AIStudentPlacementInterview: React.FC<AIStudentPlacementInterviewPr
     setErrorBanner(null);
     setLiveTranscript('');
     liveTranscriptRef.current = '';
-    setVoiceStatusNote('ابدأ التلاوة الآن... يمكنك قول الاستعاذة والبسملة أو التوقف للتنفس.');
+    committedTranscriptRef.current = '';
+    pcmChunksRef.current = [];
+    maxMicLevelRef.current = 0;
+    setMicLevel(0);
+    setVoiceStatusNote('ابدأ التلاوة الآن... يمكنك الاستعاذة والبسملة والتنفس، وسيتوقف التسجيل عند بلوغ النهاية.');
     activeVoiceTargetRef.current = target;
-    // Protect anti-cheat while native browser microphone prompt may take focus
-    micPermissionGuardUntilRef.current = Date.now() + 5000;
+    micPermissionGuardUntilRef.current = Date.now() + 6000;
 
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true
+        }
+      });
       streamRef.current = stream;
       audioChunksRef.current = [];
-      const recorder = new MediaRecorder(stream);
-      mediaRecorderRef.current = recorder;
 
-      recorder.ondataavailable = (ev) => {
-        if (ev.data && ev.data.size > 0) audioChunksRef.current.push(ev.data);
-      };
-      recorder.start(250);
+      // Capture crisp PCM samples for universal 16kHz WAV encoding + live mic volume meter
+      try {
+        const AudioCtx = (window as any).AudioContext || (window as any).webkitAudioContext;
+        if (AudioCtx) {
+          const ctx: AudioContext = new AudioCtx();
+          if (ctx.state === 'suspended') {
+            await ctx.resume().catch(() => {});
+          }
+          const source = ctx.createMediaStreamSource(stream);
+          const processor = ctx.createScriptProcessor(4096, 1, 1);
+          processor.onaudioprocess = (ev) => {
+            if (!isRecordingRef.current) return;
+            const input = ev.inputBuffer.getChannelData(0);
+            pcmChunksRef.current.push(new Float32Array(input));
+            let sum = 0;
+            for (let i = 0; i < input.length; i++) sum += input[i] * input[i];
+            const rms = Math.sqrt(sum / Math.max(1, input.length));
+            const lvl = Math.min(100, Math.round(rms * 420));
+            if (lvl > maxMicLevelRef.current) maxMicLevelRef.current = lvl;
+            setMicLevel(lvl);
+          };
+          source.connect(processor);
+          processor.connect(ctx.destination);
+          audioCtxRef.current = ctx;
+          audioSourceRef.current = source;
+          audioProcessorRef.current = processor;
+        }
+      } catch {}
+
+      try {
+        const recorder = new MediaRecorder(stream);
+        mediaRecorderRef.current = recorder;
+        recorder.ondataavailable = (ev) => {
+          if (ev.data && ev.data.size > 0) audioChunksRef.current.push(ev.data);
+        };
+        recorder.start(250);
+      } catch {
+        mediaRecorderRef.current = null;
+      }
+
       isRecordingRef.current = true;
       setIsRecording(true);
-    } catch {
-      // Microphone hardware might not be available; allow clean live speech/transcript fallback
-      isRecordingRef.current = true;
-      setIsRecording(true);
-      setVoiceStatusNote('لم يتم رصد ميكروفون فعلي، يمكنك التلاوة عبر التعرف الصوتي أو التحقق المباشر.');
+    } catch (err: any) {
+      isRecordingRef.current = false;
+      setIsRecording(false);
+      const errName = String(err?.name || '');
+      if (errName === 'NotAllowedError' || errName === 'PermissionDeniedError') {
+        setErrorBanner('تم رفض إذن الميكروفون من المتصفح — يرجى السماح باستخدام الميكروفون ثم الضغط مرة أخرى.');
+      } else {
+        setErrorBanner('تعذر الوصول إلى الميكروفون في هذا الجهاز — تأكد من توصيل الميكروفون وتفعيله.');
+      }
+      return;
     }
 
-    // Start Web Speech API Arabic listener to auto-stop precisely when reaching endCue!
-    try {
-      const SpeechRec = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-      if (SpeechRec) {
+    // Start auto-restarting Web Speech API Arabic listener for live caption + auto-stop at endCue
+    const launchSpeechRecognition = () => {
+      if (!isRecordingRef.current) return;
+      try {
+        const SpeechRec = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+        if (!SpeechRec) return;
         const rec = new SpeechRec();
         rec.lang = 'ar-SA';
         rec.continuous = true;
         rec.interimResults = true;
+        rec.maxAlternatives = 2;
+
         rec.onresult = (event: any) => {
-          let full = '';
-          for (let i = 0; i < event.results.length; i++) {
-            full += ' ' + (event.results[i][0]?.transcript || '');
+          let newlyFinal = '';
+          let interim = '';
+          for (let i = event.resultIndex; i < event.results.length; i++) {
+            const txt = event.results[i]?.[0]?.transcript || '';
+            if (event.results[i].isFinal) {
+              newlyFinal += ' ' + txt;
+            } else {
+              interim += ' ' + txt;
+            }
           }
-          const clean = full.trim();
+          if (newlyFinal.trim()) {
+            committedTranscriptRef.current = `${committedTranscriptRef.current} ${newlyFinal}`.trim();
+          }
+          const clean = `${committedTranscriptRef.current} ${interim}`.trim();
           liveTranscriptRef.current = clean;
           setLiveTranscript(clean);
 
-          // Check if student reached target ending ayah cue -> AUTO STOP like Tarteel!
+          // Auto-stop right when reaching target ending ayah cue (like Tarteel)
           if (target.endCue && isRecordingRef.current) {
             const normSpoken = normalizeTailCheck(clean);
             const normEnd = normalizeTailCheck(target.endCue);
@@ -439,15 +600,33 @@ export const AIStudentPlacementInterview: React.FC<AIStudentPlacementInterviewPr
               setVoiceStatusNote('أحسنت! وصلت لنهاية المقطع المطلوب، تم الإيقاف التلقائي...');
               setTimeout(() => {
                 if (isRecordingRef.current) handleStopRecordingAndEvaluate();
-              }, 350);
+              }, 400);
             }
           }
         };
-        rec.onerror = () => {};
+
+        rec.onend = () => {
+          // If student paused briefly for a breath, auto-restart SpeechRecognition while recording stays active!
+          if (isRecordingRef.current) {
+            setTimeout(() => {
+              if (isRecordingRef.current) launchSpeechRecognition();
+            }, 180);
+          }
+        };
+
+        rec.onerror = (ev: any) => {
+          // Keep audio WAV recording running smoothly even if browser speech recognition isn't active in iframe
+          if (ev?.error === 'not-allowed' || ev?.error === 'service-not-allowed') {
+            recognitionRef.current = null;
+          }
+        };
+
         rec.start();
         recognitionRef.current = rec;
-      }
-    } catch {}
+      } catch {}
+    };
+
+    launchSpeechRecognition();
   };
 
   const handleFinishAndSubmitExam = async () => {
@@ -1127,13 +1306,30 @@ export const AIStudentPlacementInterview: React.FC<AIStudentPlacementInterviewPr
                       )}
                       <span className="text-xs font-black text-center" style={{ color: isRecording ? '#DC2626' : lightTheme.subtext }}>
                         {isRecording
-                          ? 'جاري الاستماع لتلاوتك بدقة ترتيل...'
+                          ? 'جاري الاستماع لتلاوتك بدقة ترتيل... (اضغط إيقاف عند الانتهاء)'
                           : isEvaluatingVoice
-                          ? 'جاري التصحيح بالذكاء الاصطناعي...'
+                          ? 'جاري تحليل الصوت والتلاوة بالذكاء الاصطناعي...'
                           : evalData
                           ? 'اضغط الميكروفون إذا أردت إعادة التسميع'
                           : 'اضغط الميكروفون ثم اقرأ الآيات غيباً حتى نهاية المقطع'}
                       </span>
+
+                      {isRecording && (
+                        <div className="w-full max-w-xs space-y-1">
+                          <div className="w-full h-2.5 rounded-full overflow-hidden border" style={{ backgroundColor: lightTheme.card, borderColor: lightTheme.border }}>
+                            <div
+                              className="h-full transition-all duration-100 rounded-full"
+                              style={{
+                                width: `${Math.max(8, micLevel)}%`,
+                                backgroundColor: micLevel > 15 ? '#10B981' : lightTheme.accent
+                              }}
+                            />
+                          </div>
+                          <div className="text-[10px] font-bold text-center" style={{ color: lightTheme.subtext }}>
+                            {micLevel > 5 ? 'يتم التقاط صوتك بوضوح ✓' : 'تحدث بصوت واضح بالقرب من الميكروفون...'}
+                          </div>
+                        </div>
+                      )}
                     </div>
 
                     {liveTranscript && isRecording && (
@@ -1157,6 +1353,12 @@ export const AIStudentPlacementInterview: React.FC<AIStudentPlacementInterviewPr
                             <span className="px-2 py-0.5 rounded border bg-red-200 border-red-500 text-red-900">أحمر = خطأ كلمة</span>
                           </div>
                         </div>
+                        {evalData.cleanedTranscript && (
+                          <div className="p-2.5 rounded-xl border text-xs font-bold" style={{ backgroundColor: lightTheme.card, borderColor: lightTheme.border, color: lightTheme.subtext }}>
+                            <span style={{ color: lightTheme.accentInk }}>ما سمعه المصحح منك: </span>
+                            <span>«{evalData.cleanedTranscript}»</span>
+                          </div>
+                        )}
                         {renderEvaluatedTokens(evalData.tokens)}
                         <p className="text-xs font-bold" style={{ color: lightTheme.subtext }}>
                           {evalData.feedback}
@@ -1227,13 +1429,47 @@ export const AIStudentPlacementInterview: React.FC<AIStudentPlacementInterviewPr
                           <span>إيقاف وتحليل القراءة والأحكام</span>
                         </button>
                       )}
+
+                      {isRecording && (
+                        <div className="w-full max-w-xs space-y-1">
+                          <div className="w-full h-2.5 rounded-full overflow-hidden border" style={{ backgroundColor: lightTheme.card, borderColor: lightTheme.border }}>
+                            <div
+                              className="h-full transition-all duration-100 rounded-full"
+                              style={{
+                                width: `${Math.max(8, micLevel)}%`,
+                                backgroundColor: micLevel > 15 ? '#10B981' : lightTheme.accent
+                              }}
+                            />
+                          </div>
+                          <div className="text-[10px] font-bold text-center" style={{ color: lightTheme.subtext }}>
+                            {micLevel > 5 ? 'يتم التقاط صوتك بوضوح ✓' : 'تحدث بصوت واضح بالقرب من الميكروفون...'}
+                          </div>
+                        </div>
+                      )}
                     </div>
+
+                    {liveTranscript && isRecording && (
+                      <div className="p-3 rounded-xl border text-xs font-bold text-center" style={{ backgroundColor: lightTheme.card, borderColor: lightTheme.border }}>
+                        {liveTranscript}
+                      </div>
+                    )}
+                    {voiceStatusNote && (
+                      <p className="text-center text-xs font-bold" style={{ color: lightTheme.accentInk }}>
+                        {voiceStatusNote}
+                      </p>
+                    )}
 
                     {readingResult && (
                       <div className="space-y-3 pt-2 border-t" style={{ borderColor: lightTheme.border }}>
                         <div className="text-xs font-black">
                           جودة القراءة: {readingResult.wordAccuracyScore}% • تطبيق التجويد: {readingResult.tajweedScore}%
                         </div>
+                        {readingResult.cleanedTranscript && (
+                          <div className="p-2.5 rounded-xl border text-xs font-bold" style={{ backgroundColor: lightTheme.card, borderColor: lightTheme.border, color: lightTheme.subtext }}>
+                            <span style={{ color: lightTheme.accentInk }}>ما سمعه المصحح منك: </span>
+                            <span>«{readingResult.cleanedTranscript}»</span>
+                          </div>
+                        )}
                         {renderEvaluatedTokens(readingResult.tokens)}
                         {readingResult.tajweedRulesAssessed && readingResult.tajweedRulesAssessed.length > 0 && (
                           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">

@@ -440,34 +440,79 @@ export async function evaluateRecitationWithAI(params: {
   let aiFeedback = "";
   let aiTajweedScore: number | null = null;
   let aiTajweedRules: Array<{ rule: string; score: number; note: string }> = [];
+  let audioPipelineError: string | null = null;
 
+  const cleanMimeType = ((params.mimeType || "audio/wav").split(";")[0] || "audio/wav").trim();
+
+  // Stage 1: Accurate verbatim Arabic transcription when audio is provided
+  if (params.audioBase64) {
+    try {
+      const { result: transcribedText } = await executeWithKeyPoolRotation({
+        db: params.db,
+        complexId: params.complexId,
+        onErrorLog: params.onErrorLog,
+        modelsOverride: ["gemini-3.5-transcribe", "gemini-4-hydrogen"],
+        fn: async (client, model) => {
+          const audioPart = {
+            inlineData: {
+              mimeType: cleanMimeType,
+              data: params.audioBase64!,
+            },
+          };
+          const transcribePrompt =
+            "استمع بدقة للتسجيل الصوتي لهذه التلاوة القرآنية، واكتب النص العربي الكامل لما نطقه القارئ حرفياً بالتشكيل الدقيق إن وُجد دون أي إضافات أو مقدمات أو نسخ لنص خارج الصوت المسموع. إذا لم تسمع كلاماً واضحاً أعد عبارة فارغة فقط.";
+
+          const resp = await Promise.race([
+            client.models.generateContent({
+              model,
+              contents: { parts: [audioPart, { text: transcribePrompt }] },
+            }),
+            new Promise<never>((_, reject) => setTimeout(() => reject(new Error("AI Audio Transcribe Timeout")), 22000)),
+          ]);
+          return (resp?.text || "").trim();
+        },
+      });
+
+      const cleanedTrans = (transcribedText || "")
+        .replace(/```[\s\S]*?```/g, "")
+        .replace(/^["'«﴿]+|["'»﴾]+$/g, "")
+        .trim();
+
+      if (cleanedTrans && cleanedTrans.length >= 2) {
+        activeTranscript = cleanedTrans;
+      }
+    } catch (err: any) {
+      audioPipelineError = err?.message || "تعذر التفريغ الصوتي بالذكاء الاصطناعي";
+    }
+  }
+
+  // Stage 2: Deep Tajweed & Harakah assessment using gemini-4-hydrogen (valid audio+text model, no deprecated sampling args)
   if (params.audioBase64 || activeTranscript) {
     try {
       const { result } = await executeWithKeyPoolRotation({
         db: params.db,
         complexId: params.complexId,
         onErrorLog: params.onErrorLog,
-        modelsOverride: params.audioBase64
-          ? ["gemini-3.8-flash", "gemini-4-argon"]
-          : ["gemini-3.8-flash", "gemini-3.1-flash-lite"],
+        modelsOverride: ["gemini-4-hydrogen", "gemini-3.1-flash-lite"],
         fn: async (client, model) => {
           const prompt = `أنت شيخ مقرئ خبير في التجويد والتسميع بالرسم العثماني.
-المهمة: قارن تلاوة الطالب مع النص القرآني الصحيح كلمة بكلمة وحركة بحركة.
+المهمة: قارن تلاوة الطالب الفعلية مع النص القرآني الصحيح كلمة بكلمة وحركة بحركة.
 النص المتوقع بالرسم العثماني:
 «${params.expectedText}»
-${activeTranscript ? `النص الملتقط من الميكروفون: «${activeTranscript}»` : ""}
+${activeTranscript ? `النص المسموع من تلاوة الطالب: «${activeTranscript}»` : ""}
 
 قواعد صارمة ومهمة جداً:
-1. إذا استفتح الطالب بـ (أعوذ بالله من الشيطان الرجيم) أو (بسم الله الرحمن الرحيم) في البداية، أو توقف قليلاً لأخذ نفس: لا تحسب ذلك خطأً أبداً وتجاهله تماماً!
-2. قيّم التشكيل والحركات بدقة: إذا طابقت الكلمة في الحروف لكن اختلف التشكيل (مثل ضمة بدل فتحة أو فتحة بدل كسرة أو ترك شدة) ضع status = "harakah_error".
-3. إذا أخطأ في الكلمة نفسها أو أبدلها أو أسقطها ضع status = "word_error" أو "missing".
-4. قيّم أحكام التجويد المسموعة: الغنة، الإقلاب، الإدغام، المدود، القلقلة، التفخيم والترقيق.
+1. تجاهل الاستعاذة (أعوذ بالله من الشيطان الرجيم) والبسملة (بسم الله الرحمن الرحيم) في البداية وفترات التنفس القصيرة تماماً ولا تحسبها خطأ.
+2. لا تحسب اختلاف الرسم العثماني عن الإملائي خطأ أبداً (مثل ٱلصَّلَوٰةَ/الصلاة، ٱلۡكِتَٰبُ/الكتاب، يَٰٓأَيُّهَا/يا أيها، ٱلۡعَٰلَمِينَ/العالمين).
+3. إذا طابقت الكلمة لفظاً وحروفاً لكن اختلف التشكيل الحقيقي المسموع (مثلاً ضمة بدل فتحة أو ترك شدة) ضع status = "harakah_error".
+4. إذا أخطأ في الكلمة نفسها أو أبدلها أو أسقطها ضع status = "word_error" أو "missing".
+5. قيّم أحكام التجويد المسموعة: الغنة، الإقلاب، الإدغام، المدود، القلقلة.
 
 أرجع JSON فقط:
 {
-  "transcript": "النص الفعلي الذي قرأه الطالب (بعد حذف الاستعاذة والبسملة)",
+  "transcript": "النص الفعلي الذي قرأه الطالب بالعربية (بعد حذف الاستعاذة والبسملة)",
   "tajweedScore": 88,
-  "feedback": "تقييم موجز ودقيق",
+  "feedback": "تقييم موجز ودقيق باللغة العربية",
   "tajweedRulesAssessed": [
     { "rule": "الغنة", "score": 90, "note": "ملاحظة" },
     { "rule": "المدود", "score": 85, "note": "ملاحظة" },
@@ -479,22 +524,24 @@ ${activeTranscript ? `النص الملتقط من الميكروفون: «${act
 }`;
 
           const contents: any = params.audioBase64
-            ? [
-                {
-                  inlineData: {
-                    data: params.audioBase64,
-                    mimeType: params.mimeType || "audio/webm",
+            ? {
+                parts: [
+                  {
+                    inlineData: {
+                      data: params.audioBase64,
+                      mimeType: cleanMimeType,
+                    },
                   },
-                },
-                { text: prompt },
-              ]
+                  { text: prompt },
+                ],
+              }
             : prompt;
 
           const resp = await Promise.race([
             client.models.generateContent({
               model,
               contents,
-              config: { responseMimeType: "application/json", temperature: 0.1 },
+              config: { responseMimeType: "application/json" },
             }),
             new Promise<never>((_, reject) => setTimeout(() => reject(new Error("AI Audio Eval Timeout")), 22000)),
           ]);
@@ -503,8 +550,9 @@ ${activeTranscript ? `النص الملتقط من الميكروفون: «${act
       });
 
       if (result) {
-        const parsed = JSON.parse(result);
-        if (parsed?.transcript && (!activeTranscript || params.audioBase64)) {
+        const cleanedJson = result.replace(/^```json\s*/i, "").replace(/```$/g, "").trim();
+        const parsed = JSON.parse(cleanedJson);
+        if (parsed?.transcript && (!activeTranscript || activeTranscript.length < 3)) {
           activeTranscript = String(parsed.transcript);
         }
         if (Array.isArray(parsed?.wordTokens) && parsed.wordTokens.length > 0) {
@@ -518,9 +566,14 @@ ${activeTranscript ? `النص الملتقط من الميكروفون: «${act
           aiTajweedRules = parsed.tajweedRulesAssessed;
         }
       }
-    } catch {
-      // Fall back cleanly to deterministic Arabic harakah/word comparator below
+    } catch (err: any) {
+      if (!audioPipelineError) audioPipelineError = err?.message || "تعذر تحليل التجويد بالذكاء الاصطناعي";
     }
+  }
+
+  // Never silently turn a complete audio/STT capture failure into 0% "all missing" red errors!
+  if (!activeTranscript && params.audioBase64 && audioPipelineError) {
+    throw new Error(`تعذر تحليل التلاوة الصوتية (${audioPipelineError}). تأكد من وضوح الصوت واتصال الإنترنت ثم أعد المحاولة.`);
   }
 
   const deterministic = evaluateAkmalTranscriptDeterministic({

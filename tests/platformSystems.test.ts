@@ -145,6 +145,32 @@ async function run() {
     JSON.stringify({ qul: qulToken?.status, ahad: ahadToken?.status, samad: samadToken?.status, reachedEnd: akmalEval.reachedEnd })
   );
 
+  // Real Uthmanic script from quran-verses.json vs standard Imlaei speech recognition output
+  const uthmanicEval = evaluateAkmalTranscriptDeterministic({
+    expectedText:
+      '۞ ذَٰلِكَ ٱلۡكِتَٰبُ لَا رَيۡبَۛ فِيهِۛ هُدٗى لِّلۡمُتَّقِينَ ٱلَّذِينَ يُؤۡمِنُونَ بِٱلۡغَيۡبِ وَيُقِيمُونَ ٱلصَّلَوٰةَ يَٰٓأَيُّهَا ٱلنَّاسُ',
+    transcript:
+      'أعوذ بالله من الشيطان الرجيم بسم الله الرحمن الرحيم ذالك الكتاب لا ريب فيه هدى للمتقين الذين يؤمنون بالغيب ويقيمون الصلاة يا أيها الناس',
+    endCue: 'يَٰٓأَيُّهَا ٱلنَّاسُ',
+  });
+  assert(
+    uthmanicEval.wordAccuracyScore === 100 &&
+      uthmanicEval.tokens.every((t) => t.status === 'correct') &&
+      uthmanicEval.reachedEnd === true,
+    'Akmal Uthmanic->Imlaei Matching: Exact recitation passes 100% across الكتٰب/الكتاب, الصلوٰة/الصلاة, يـٰأيها/يا أيها, and ۞ symbol',
+    `Score=${uthmanicEval.wordAccuracyScore}, tokens=${uthmanicEval.tokens.filter((t) => t.status !== 'correct').map((t) => `${t.expected}:${t.status}`).join(',')}`
+  );
+
+  const uthmanicSukunEval = evaluateAkmalTranscriptDeterministic({
+    expectedText: 'ٱلۡحَمۡدُ لِلَّهِ رَبِّ ٱلۡعَٰلَمِينَ',
+    transcript: 'الْحَمْدُ لِلَّهِ رَبِّ الْعَالَمِينَ',
+  });
+  assert(
+    uthmanicSukunEval.wordAccuracyScore === 100 && uthmanicSukunEval.tokens.every((t) => t.status === 'correct'),
+    'Akmal Uthmanic Sukun Matching: Standard sukun الْحَمْدُ matches Uthmanic ras-kha ٱلۡحَمۡدُ without false yellow harakah error',
+    `Tokens=${uthmanicSukunEval.tokens.map((t) => `${t.expected}:${t.status}`).join(', ')}`
+  );
+
   // =========================================================================
   // 3. Server Scheduler Windows Tests
   // =========================================================================
