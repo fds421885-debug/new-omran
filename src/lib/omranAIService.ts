@@ -310,6 +310,18 @@ export class OmranAIService {
               ...config.rolePolicies,
               ...(cloudData.rolePolicies || {})
             },
+            masterKeyPool: Array.isArray(cloudData.masterKeyPool)
+              ? cloudData.masterKeyPool
+              : config.masterKeyPool || [],
+            complexKeyPools:
+              cloudData.complexKeyPools && typeof cloudData.complexKeyPools === 'object'
+                ? cloudData.complexKeyPools
+                : config.complexKeyPools || {},
+            activeComplexPoolKeyIds:
+              cloudData.activeComplexPoolKeyIds && typeof cloudData.activeComplexPoolKeyIds === 'object'
+                ? cloudData.activeComplexPoolKeyIds
+                : config.activeComplexPoolKeyIds || {},
+            autoRotateOnQuota: cloudData.autoRotateOnQuota !== false,
             groupAllocations: Array.isArray(cloudData.groupAllocations)
               ? cloudData.groupAllocations
               : config.groupAllocations
@@ -342,7 +354,15 @@ export class OmranAIService {
       fetch(ApiConfig.getEndpoint('/api/gemini/sync-config'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ apiKey: updated.masterApiKey, model: updated.masterModel })
+        body: JSON.stringify({
+          apiKey: updated.masterApiKey,
+          model: updated.masterModel,
+          masterKeyPool: updated.masterKeyPool || [],
+          activeMasterPoolKeyId: updated.activeMasterPoolKeyId || '',
+          complexKeyPools: updated.complexKeyPools || {},
+          activeComplexPoolKeyIds: updated.activeComplexPoolKeyIds || {},
+          autoRotateOnQuota: updated.autoRotateOnQuota !== false
+        })
       }).catch(() => {});
     } catch {}
 
@@ -356,10 +376,22 @@ export class OmranAIService {
         dbs.push(centralDb);
       }
 
-      const payload = {
+      const cleanComplexPools: Record<string, any[]> = {};
+      if (updated.complexKeyPools && typeof updated.complexKeyPools === 'object') {
+        for (const [cid, list] of Object.entries(updated.complexKeyPools)) {
+          cleanComplexPools[cid] = (list || []).map(cleanFirestoreData);
+        }
+      }
+
+      const payload = cleanFirestoreData({
         masterApiKey: updated.masterApiKey || '',
         masterModel: sanitizeGeminiModelName(updated.masterModel),
         isMasterEnabled: updated.isMasterEnabled !== false,
+        masterKeyPool: (updated.masterKeyPool || []).map(cleanFirestoreData),
+        activeMasterPoolKeyId: updated.activeMasterPoolKeyId || '',
+        complexKeyPools: cleanComplexPools,
+        activeComplexPoolKeyIds: updated.activeComplexPoolKeyIds || {},
+        autoRotateOnQuota: updated.autoRotateOnQuota !== false,
         lastVerifiedAt: updated.lastVerifiedAt || new Date().toISOString(),
         lastVerifiedLatencyMs: updated.lastVerifiedLatencyMs || 0,
         lastVerifiedMessage: updated.lastVerifiedMessage || '',
@@ -367,7 +399,7 @@ export class OmranAIService {
         groupAllocations: (updated.groupAllocations || []).map(cleanFirestoreData),
         rolePolicies: updated.rolePolicies || DEFAULT_AI_CONFIG.rolePolicies,
         updatedAt: new Date().toISOString()
-      };
+      });
 
       await Promise.all(
         dbs.map(async db => {
@@ -561,6 +593,25 @@ export class OmranAIService {
       }
     }
 
+    // Priority 3.5: Complex Unlimited Key Pool if present and active
+    if (options.complexId && options.complexId !== 'all') {
+      const complexPool = config.complexKeyPools?.[options.complexId] || [];
+      const activeComplexPoolId = config.activeComplexPoolKeyIds?.[options.complexId];
+      const preferredEntry =
+        complexPool.find(k => k.id === activeComplexPoolId && k.status === 'active' && k.apiKey?.trim()) ||
+        complexPool.find(k => k.status === 'active' && k.apiKey?.trim());
+      if (preferredEntry) {
+        return {
+          apiKey: preferredEntry.apiKey.trim(),
+          model: sanitizeGeminiModelName(options.requestedModel || config.masterModel || 'gemini-3.8-flash'),
+          source: 'custom',
+          isAllowed: true,
+          strictKeyOnly: false,
+          matchedRuleName: preferredEntry.label
+        };
+      }
+    }
+
     // Priority 4: Role-level policy & role-scoped allocation
     const policyKey =
       role === 'supervisors'
@@ -609,7 +660,7 @@ export class OmranAIService {
       };
     }
 
-    // Default: use Master Key (only when policy === 'master' and no scoped rule matched)
+    // Default: use Master Key OR active Master Pool key
     if (!config.isMasterEnabled) {
       return {
         apiKey: '',
@@ -621,8 +672,14 @@ export class OmranAIService {
       };
     }
 
+    const masterPool = Array.isArray(config.masterKeyPool) ? config.masterKeyPool : [];
+    const activeMasterEntry =
+      masterPool.find(k => k.id === config.activeMasterPoolKeyId && k.status === 'active' && k.apiKey?.trim()) ||
+      masterPool.find(k => k.status === 'active' && k.apiKey?.trim());
+    const resolvedMasterKey = (config.masterApiKey || '').trim() || activeMasterEntry?.apiKey?.trim() || '';
+
     return {
-      apiKey: (config.masterApiKey || '').trim(),
+      apiKey: resolvedMasterKey,
       model: sanitizeGeminiModelName(options.requestedModel || config.masterModel || 'gemini-3.8-flash'),
       source: 'master',
       isAllowed: true,
@@ -670,7 +727,8 @@ export class OmranAIService {
           temperature: options.temperature,
           maxTokens: options.maxOutputTokens,
           jsonMode: options.jsonMode,
-          strictKeyOnly
+          strictKeyOnly,
+          complexId: options.complexId
         })
       });
 

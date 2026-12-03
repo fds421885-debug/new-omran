@@ -618,12 +618,35 @@ export const ComplexPortalSettingsModal: React.FC<ComplexPortalSettingsModalProp
         halaqahId: targetHalaqah?.id,
         halaqahName: targetHalaqah?.name,
         notes: `تم قبوله عبر بوابة المجمع الإلكترونية • الأجزاء المحفوظة: ${appToAccept.memorizedJuzList?.join(', ') || 'لا يوجد'}${customNotesSummary}`,
+        isNewPlacementStudent: true,
+        placementCompletedAt: appToAccept.placementCompletedAt || appToAccept.submittedAt || new Date().toISOString(),
+        recommendedHalaqahId: appToAccept.recommendedHalaqahId || targetHalaqah?.id,
+        recommendedHalaqahName: appToAccept.recommendedHalaqahName || targetHalaqah?.name,
+        ...(appToAccept.firstWeekPlan && appToAccept.firstWeekPlan.length > 0 ? { firstWeekPlan: appToAccept.firstWeekPlan } : {}),
+        ...(appToAccept.placementAssessment ? { placementAssessment: appToAccept.placementAssessment } : {}),
+        nextDayAssignment: appToAccept.firstWeekPlan?.[0]
+          ? {
+              newMemorization: appToAccept.firstWeekPlan[0].newPortion || appToAccept.firstWeekPlan[0].newDescription,
+              newDescription: appToAccept.firstWeekPlan[0].newDescription || appToAccept.firstWeekPlan[0].newPortion,
+              review: appToAccept.firstWeekPlan[0].reviewPortion || appToAccept.firstWeekPlan[0].reviewDescription,
+              reviewDescription: appToAccept.firstWeekPlan[0].reviewDescription || appToAccept.firstWeekPlan[0].reviewPortion,
+              notes: appToAccept.firstWeekPlan[0].tathbeetNote || '',
+              updatedAt: new Date().toISOString(),
+              source: 'placement_initial'
+            }
+          : {
+              newMemorization: initialPortion.description,
+              review: 'الفاتحة وتثبيت الحفظ',
+              notes: 'خطة تأسيسية منهجية متقنة بمعدل نصف وجه',
+              updatedAt: new Date().toISOString(),
+              source: 'placement_initial'
+            },
         isGeneratingPlan: true,
         memorizationPlan: {
-          dailyNewPages: 0.5,
-          dailyReviewPages: 3,
+          dailyNewPages: appToAccept.proposedPlanSummary?.dailyNewFaces || 0.5,
+          dailyReviewPages: appToAccept.proposedPlanSummary?.dailyReviewFaces || 3,
           consolidatedJuzCount: 0,
-          memorizedJuzCount: maxJuz === 30 ? 1 : 0,
+          memorizedJuzCount: appToAccept.memorizedJuzList?.length || (maxJuz === 30 ? 1 : 0),
           targetJuz: 30,
           targetCompletionDate: timeline.targetCompletionDate,
           estimatedDaysRemaining: timeline.estimatedDaysRemaining,
@@ -634,10 +657,10 @@ export const ComplexPortalSettingsModal: React.FC<ComplexPortalSettingsModalProp
           tathbeetStopsCount: timeline.tathbeetStopsCount,
           milestones: timeline.milestones,
           nextDayAssignment: {
-            newMemorization: initialPortion.description,
-            review: 'الفاتحة وتثبيت الحفظ',
+            newMemorization: appToAccept.firstWeekPlan?.[0]?.newPortion || appToAccept.firstWeekPlan?.[0]?.newDescription || initialPortion.description,
+            review: appToAccept.firstWeekPlan?.[0]?.reviewPortion || appToAccept.firstWeekPlan?.[0]?.reviewDescription || 'الفاتحة وتثبيت الحفظ',
             action: 'advance_page',
-            reason: 'خطة تأسيسية منهجية متقنة بمعدل نصف وجه',
+            reason: appToAccept.firstWeekPlan?.[0]?.tathbeetNote || 'خطة تأسيسية منهجية متقنة بمعدل نصف وجه',
             surahNumber: initialPortion.fromSurah,
             fromAyah: initialPortion.fromAyah,
             toSurahNumber: initialPortion.toSurah,
@@ -776,6 +799,23 @@ export const ComplexPortalSettingsModal: React.FC<ComplexPortalSettingsModalProp
         halaqahId: targetHalaqah?.id,
         halaqahName: targetHalaqah?.name,
         notes: `تم قبوله كطالب إضافي زائد عن السعة الاستيعابية • الأجزاء المحفوظة: ${app.memorizedJuzList?.join(', ') || 'لا يوجد'}`,
+        isNewPlacementStudent: true,
+        placementCompletedAt: app.placementCompletedAt || app.submittedAt || new Date().toISOString(),
+        recommendedHalaqahId: app.recommendedHalaqahId || targetHalaqah?.id,
+        recommendedHalaqahName: app.recommendedHalaqahName || targetHalaqah?.name,
+        ...(app.firstWeekPlan && app.firstWeekPlan.length > 0 ? { firstWeekPlan: app.firstWeekPlan } : {}),
+        ...(app.placementAssessment ? { placementAssessment: app.placementAssessment } : {}),
+        ...(app.firstWeekPlan?.[0] ? {
+          nextDayAssignment: {
+            newMemorization: app.firstWeekPlan[0].newPortion || app.firstWeekPlan[0].newDescription,
+            newDescription: app.firstWeekPlan[0].newDescription || app.firstWeekPlan[0].newPortion,
+            review: app.firstWeekPlan[0].reviewPortion || app.firstWeekPlan[0].reviewDescription,
+            reviewDescription: app.firstWeekPlan[0].reviewDescription || app.firstWeekPlan[0].reviewPortion,
+            notes: app.firstWeekPlan[0].tathbeetNote || '',
+            updatedAt: new Date().toISOString(),
+            source: 'placement_initial'
+          }
+        } : {}),
         createdAt: new Date().toISOString()
       };
 
@@ -857,6 +897,23 @@ export const ComplexPortalSettingsModal: React.FC<ComplexPortalSettingsModalProp
           halaqahId: targetHalaqah?.id,
           halaqahName: targetHalaqah?.name,
           notes: `تم قبوله كطالب إضافي زائد عن السعة الاستيعابية • الأجزاء المحفوظة: ${app.memorizedJuzList?.join(', ') || 'لا يوجد'}`,
+          isNewPlacementStudent: true,
+          placementCompletedAt: app.placementCompletedAt || app.submittedAt || new Date().toISOString(),
+          recommendedHalaqahId: app.recommendedHalaqahId || targetHalaqah?.id,
+          recommendedHalaqahName: app.recommendedHalaqahName || targetHalaqah?.name,
+          ...(app.firstWeekPlan && app.firstWeekPlan.length > 0 ? { firstWeekPlan: app.firstWeekPlan } : {}),
+          ...(app.placementAssessment ? { placementAssessment: app.placementAssessment } : {}),
+          ...(app.firstWeekPlan?.[0] ? {
+            nextDayAssignment: {
+              newMemorization: app.firstWeekPlan[0].newPortion || app.firstWeekPlan[0].newDescription,
+              newDescription: app.firstWeekPlan[0].newDescription || app.firstWeekPlan[0].newPortion,
+              review: app.firstWeekPlan[0].reviewPortion || app.firstWeekPlan[0].reviewDescription,
+              reviewDescription: app.firstWeekPlan[0].reviewDescription || app.firstWeekPlan[0].reviewPortion,
+              notes: app.firstWeekPlan[0].tathbeetNote || '',
+              updatedAt: new Date().toISOString(),
+              source: 'placement_initial'
+            }
+          } : {}),
           createdAt: new Date().toISOString()
         };
 
@@ -3376,22 +3433,34 @@ export const ComplexPortalSettingsModal: React.FC<ComplexPortalSettingsModalProp
                 {/* Header */}
                 <div className="flex items-center justify-between border-b pb-3" style={{ borderColor: themeCardBorder }}>
                   <div className="flex items-center gap-2.5">
-                    <div className="w-10 h-10 rounded-2xl bg-amber-400/20 text-amber-300 flex items-center justify-center border border-amber-400/30 shrink-0">
+                    <div
+                      className="w-10 h-10 rounded-2xl flex items-center justify-center border shrink-0"
+                      style={{
+                        backgroundColor: resolvedLight.accentSoft,
+                        borderColor: resolvedLight.accentSoftBorder,
+                        color: resolvedLight.accentInk
+                      }}
+                    >
                       <BookOpen className="w-5 h-5" />
                     </div>
                     <div>
-                      <h3 className="text-base font-black text-white">
+                      <h3 className="text-base font-black" style={{ color: themeText }}>
                         الخطة القرآنية المنهجية للطالب: {appPlanToView.studentName}
                       </h3>
-                      <p className="text-xs text-slate-300 font-bold">
-                        {appPlanToView.assignedHalaqahName ? `الحلقة المعتمدة: ${appPlanToView.assignedHalaqahName}` : `الحلقة المرغوبة: ${appPlanToView.preferredHalaqahName || 'توجيه المشرف'}`}
+                      <p className="text-xs font-bold" style={{ color: themeSubtext }}>
+                        {appPlanToView.assignedHalaqahName
+                          ? `الحلقة المعتمدة: ${appPlanToView.assignedHalaqahName}`
+                          : appPlanToView.recommendedHalaqahName
+                          ? `ترشيح الذكاء الاصطناعي: ${appPlanToView.recommendedHalaqahName}`
+                          : `الحلقة المرغوبة: ${appPlanToView.preferredHalaqahName || 'توجيه المشرف'}`}
                       </p>
                     </div>
                   </div>
                   <button
                     type="button"
                     onClick={() => setAppPlanToView(null)}
-                    className="min-w-[36px] min-h-[36px] flex items-center justify-center p-1 rounded-lg text-slate-400 hover:text-white cursor-pointer"
+                    className="min-w-[36px] min-h-[36px] flex items-center justify-center p-1.5 rounded-xl border cursor-pointer hover:opacity-80"
+                    style={{ backgroundColor: themeBg, borderColor: themeCardBorder, color: themeSubtext }}
                   >
                     <X className="w-5 h-5" />
                   </button>
@@ -3399,6 +3468,71 @@ export const ComplexPortalSettingsModal: React.FC<ComplexPortalSettingsModalProp
 
                 {/* Content */}
                 <div className="space-y-4 max-h-[68vh] overflow-y-auto pr-1 text-xs">
+                  {/* Recommended Halaqah Banner */}
+                  {(appPlanToView.recommendedHalaqahName || appPlanToView.assignedHalaqahName) && (
+                    <div
+                      className="p-3.5 rounded-2xl border-2 flex items-center justify-between flex-wrap gap-2"
+                      style={{ backgroundColor: resolvedLight.accentSoft, borderColor: resolvedLight.accentSoftBorder }}
+                    >
+                      <div className="flex items-center gap-2">
+                        <Sparkles className="w-4 h-4 shrink-0" style={{ color: resolvedLight.accentInk }} />
+                        <span className="font-black text-xs" style={{ color: resolvedLight.accentInk }}>
+                          الحلقة المرشحة للطالب:
+                        </span>
+                      </div>
+                      <span
+                        className="px-3 py-1 rounded-xl border font-black text-xs"
+                        style={{ backgroundColor: themeCard, borderColor: themeCardBorder, color: themeText }}
+                      >
+                        {appPlanToView.assignedHalaqahName || appPlanToView.recommendedHalaqahName}
+                      </span>
+                    </div>
+                  )}
+
+                  {/* First Week Daily Plan (From AI Placement) */}
+                  {appPlanToView.firstWeekPlan && appPlanToView.firstWeekPlan.length > 0 && (
+                    <div
+                      className="p-4 rounded-2xl border-2 space-y-2.5"
+                      style={{ backgroundColor: themeBg, borderColor: themeCardBorder }}
+                    >
+                      <span className="text-xs font-black flex items-center gap-1.5" style={{ color: resolvedLight.accentInk }}>
+                        <Calendar className="w-4 h-4" />
+                        <span>خطة الأسبوع الأول التفصيلية (أيام الدوام المعتمدة):</span>
+                      </span>
+                      <div className="space-y-2">
+                        {appPlanToView.firstWeekPlan.map((dayItem, dIdx) => (
+                          <div
+                            key={dIdx}
+                            className="p-3 rounded-xl border space-y-1"
+                            style={{ backgroundColor: themeCard, borderColor: themeCardBorder }}
+                          >
+                            <div className="flex items-center justify-between flex-wrap gap-1">
+                              <span className="font-black text-xs" style={{ color: resolvedLight.accentInk }}>
+                                {dayItem.dayName}
+                              </span>
+                              <span
+                                className="text-[10px] font-bold px-2 py-0.5 rounded-lg border"
+                                style={{ backgroundColor: resolvedLight.accentSoft, borderColor: resolvedLight.accentSoftBorder, color: resolvedLight.accentInk }}
+                              >
+                                {dayItem.tathbeetNote || 'خطة التثبيت'}
+                              </span>
+                            </div>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-1 text-[11px]">
+                              <div className="font-bold" style={{ color: themeText }}>
+                                <span style={{ color: themeSubtext }}>الجديد: </span>
+                                {dayItem.newPortion || dayItem.newDescription}
+                              </div>
+                              <div className="font-bold text-emerald-700">
+                                <span style={{ color: themeSubtext }}>المراجعة: </span>
+                                {dayItem.reviewPortion || dayItem.reviewDescription}
+                              </div>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
                   {/* Target Khatm Card */}
                   <div
                     className="p-4 sm:p-5 rounded-2xl border-2 space-y-2.5 shadow-sm"
@@ -3466,11 +3600,19 @@ export const ComplexPortalSettingsModal: React.FC<ComplexPortalSettingsModalProp
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
                       <div className="p-2.5 rounded-xl border" style={{ backgroundColor: themeCard, borderColor: themeCardBorder }}>
                         <span className="font-bold block text-[10px]" style={{ color: themeSubtext }}>الحفظ الجديد اليومي:</span>
-                        <span className="font-black" style={{ color: resolvedLight.accentInk }}>وجه واحد يومياً (مع المراجعة)</span>
+                        <span className="font-black" style={{ color: resolvedLight.accentInk }}>
+                          {appPlanToView.proposedPlanSummary?.dailyNewFaces
+                            ? `${appPlanToView.proposedPlanSummary.dailyNewFaces} أوجه يومياً`
+                            : 'وجه واحد يومياً (مع المراجعة)'}
+                        </span>
                       </div>
                       <div className="p-2.5 rounded-xl border" style={{ backgroundColor: themeCard, borderColor: themeCardBorder }}>
                         <span className="font-bold block text-[10px]" style={{ color: themeSubtext }}>المراجعة والتثبيت:</span>
-                        <span className="font-black text-emerald-600">5 أوجه يومياً من المحفوظ السابق</span>
+                        <span className="font-black text-emerald-700">
+                          {appPlanToView.proposedPlanSummary?.dailyReviewFaces
+                            ? `${appPlanToView.proposedPlanSummary.dailyReviewFaces} أوجه يومياً`
+                            : '5 أوجه يومياً من المحفوظ السابق'}
+                        </span>
                       </div>
                     </div>
                   </div>
@@ -3523,31 +3665,46 @@ export const ComplexPortalSettingsModal: React.FC<ComplexPortalSettingsModalProp
 
         {/* Full Diagnostic Test Inspector Modal */}
         {appDiagnosticToView && (
-          <div className="fixed inset-0 z-[10010] bg-black/85 backdrop-blur-md flex items-center justify-center p-2.5 sm:p-5 overflow-y-auto" dir="rtl">
+          <div className="fixed inset-0 z-[10010] bg-black/75 backdrop-blur-md flex items-center justify-center p-2.5 sm:p-5 overflow-y-auto" dir="rtl">
             <div
-              className="w-full max-w-3xl rounded-2xl sm:rounded-3xl border-2 border-b-4 p-4 sm:p-7 space-y-4 sm:space-y-5 shadow-2xl my-auto animate-fadeIn text-right text-white max-h-[92vh] flex flex-col"
+              className="w-full max-w-3xl rounded-2xl sm:rounded-3xl border-2 border-b-4 p-4 sm:p-7 space-y-4 sm:space-y-5 shadow-2xl my-auto animate-fadeIn text-right max-h-[92vh] flex flex-col"
               style={{
                 backgroundColor: themeCard,
-                borderColor: '#38bdf8',
-                borderBottomColor: '#0284c7'
+                borderColor: themeAccent,
+                borderBottomColor: themeAccentShadow,
+                color: themeText
               }}
             >
               {/* Header */}
               <div className="flex items-center justify-between border-b pb-3 shrink-0" style={{ borderColor: themeCardBorder }}>
                 <div className="flex items-center gap-2.5 sm:gap-3">
-                  <div className="w-10 h-10 rounded-2xl bg-cyan-500/20 text-cyan-300 flex items-center justify-center border border-cyan-400/40 shrink-0">
+                  <div
+                    className="w-10 h-10 rounded-2xl flex items-center justify-center border shrink-0"
+                    style={{
+                      backgroundColor: resolvedLight.accentSoft,
+                      borderColor: resolvedLight.accentSoftBorder,
+                      color: resolvedLight.accentInk
+                    }}
+                  >
                     <BrainCircuit className="w-6 h-6" />
                   </div>
                   <div>
                     <div className="flex items-center gap-2 flex-wrap">
-                      <h3 className="text-sm sm:text-base font-black text-white">
+                      <h3 className="text-sm sm:text-base font-black" style={{ color: themeText }}>
                         سجل الفحص التشخيصي: {appDiagnosticToView.studentName}
                       </h3>
-                      <span className="text-xs font-mono px-2 py-0.5 rounded-lg bg-cyan-400/20 text-cyan-300 font-bold border border-cyan-400/30">
+                      <span
+                        className="text-xs font-mono px-2 py-0.5 rounded-lg font-bold border"
+                        style={{
+                          backgroundColor: resolvedLight.accentSoft,
+                          borderColor: resolvedLight.accentSoftBorder,
+                          color: resolvedLight.accentInk
+                        }}
+                      >
                         {appDiagnosticToView.trackingCode}
                       </span>
                     </div>
-                    <p className="text-[11px] sm:text-xs text-slate-300 font-bold">
+                    <p className="text-[11px] sm:text-xs font-bold" style={{ color: themeSubtext }}>
                       {appDiagnosticToView.age} سنة • عام البدء: {appDiagnosticToView.startingYear || 'غير محدد'} • المسار: {appDiagnosticToView.previousDirection === 'from_baqarah' || (appDiagnosticToView.previousDirection as any) === 'baqarah_to_nas' ? 'من البقرة إلى الناس' : 'من الناس إلى البقرة'}
                     </p>
                   </div>
@@ -3556,7 +3713,8 @@ export const ComplexPortalSettingsModal: React.FC<ComplexPortalSettingsModalProp
                 <button
                   type="button"
                   onClick={() => setAppDiagnosticToView(null)}
-                  className="min-w-[36px] min-h-[36px] flex items-center justify-center p-1 rounded-lg text-slate-400 hover:text-white cursor-pointer"
+                  className="min-w-[36px] min-h-[36px] flex items-center justify-center p-1.5 rounded-xl border cursor-pointer hover:opacity-80"
+                  style={{ backgroundColor: themeBg, borderColor: themeCardBorder, color: themeSubtext }}
                 >
                   <X className="w-5 h-5" />
                 </button>
@@ -3564,54 +3722,185 @@ export const ComplexPortalSettingsModal: React.FC<ComplexPortalSettingsModalProp
 
               {/* Scrollable Content */}
               <div className="flex-1 overflow-y-auto space-y-4 pr-1 text-xs">
-                {appDiagnosticToView.placementTestSummary ? (() => {
-                  const summary = appDiagnosticToView.placementTestSummary as any;
-                  const classifiedLevel = summary.classifiedLevel || summary.levelClassification || 'متوسط';
-                  const memorizationScore = summary.memorizationScore ?? 0;
-                  const tajweedScore = summary.tajweedScore ?? 0;
-                  const retentionScore = summary.retentionScore ?? 0;
-                  const overallScore = summary.overallScore ?? 0;
+                {(() => {
+                  const pa = appDiagnosticToView.placementAssessment;
+                  const summary = (appDiagnosticToView.placementTestSummary || {}) as any;
+
+                  if (!pa && !appDiagnosticToView.placementTestSummary) {
+                    return (
+                      <div
+                        className="p-8 text-center space-y-2 rounded-2xl border"
+                        style={{ backgroundColor: themeBg, borderColor: themeCardBorder }}
+                      >
+                        <p className="font-bold" style={{ color: themeSubtext }}>
+                          هذا الطلب مسجل مسبقاً قبل تفعيل محرك الفحص التشخيصي المباشر.
+                        </p>
+                      </div>
+                    );
+                  }
+
+                  const classifiedLevel = pa?.tajweedLevel || summary.classifiedLevel || summary.levelClassification || 'متوسط';
+                  const memorizationScore = pa?.memorizationScore ?? summary.memorizationScore ?? 0;
+                  const tajweedScore = pa?.tajweedScore ?? summary.tajweedScore ?? 0;
+                  const akmalScore = pa?.akmalScore ?? summary.retentionScore ?? 0;
+                  const readingScore = pa?.readingPassageScore ?? akmalScore;
+                  const overallScore = pa?.overallScore ?? summary.overallScore ?? 0;
                   const recommendations: string[] = summary.recommendations || summary.initialReviewRecommendations || [];
                   const questionResults: any[] = summary.questionResults || summary.questionsHistory || [];
+                  const akmalResults = pa?.akmalResults || [];
+                  const finalReadingResult = pa?.readingPassageResult;
 
                   return (
                     <>
                       {/* Score Badges */}
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
+                      <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-center">
                         <div className="p-3 rounded-2xl border" style={{ backgroundColor: themeBg, borderColor: themeCardBorder }}>
                           <span className="text-[10px] block font-bold" style={{ color: themeSubtext }}>دقة الحفظ</span>
-                          <span className="text-lg font-black text-emerald-600 font-mono">
-                            {memorizationScore}%
-                          </span>
+                          <span className="text-lg font-black text-emerald-700 font-mono">{memorizationScore}%</span>
                         </div>
                         <div className="p-3 rounded-2xl border" style={{ backgroundColor: themeBg, borderColor: themeCardBorder }}>
-                          <span className="text-[10px] block font-bold" style={{ color: themeSubtext }}>أحكام التجويد</span>
-                          <span className="text-lg font-black font-mono" style={{ color: resolvedLight.accentInk }}>
-                            {tajweedScore}%
-                          </span>
+                          <span className="text-[10px] block font-bold" style={{ color: themeSubtext }}>التجويد</span>
+                          <span className="text-lg font-black font-mono" style={{ color: resolvedLight.accentInk }}>{tajweedScore}%</span>
                         </div>
                         <div className="p-3 rounded-2xl border" style={{ backgroundColor: themeBg, borderColor: themeCardBorder }}>
-                          <span className="text-[10px] block font-bold" style={{ color: themeSubtext }}>ثبات الاستحضار</span>
-                          <span className="text-lg font-black text-sky-600 font-mono">
-                            {retentionScore}%
-                          </span>
+                          <span className="text-[10px] block font-bold" style={{ color: themeSubtext }}>أكمل الصوتي</span>
+                          <span className="text-lg font-black text-sky-700 font-mono">{akmalScore}%</span>
                         </div>
                         <div className="p-3 rounded-2xl border" style={{ backgroundColor: themeBg, borderColor: themeCardBorder }}>
-                          <span className="text-[10px] block font-bold" style={{ color: themeSubtext }}>المستوى المصنف</span>
-                          <span className="text-sm font-black" style={{ color: resolvedLight.accentInk }}>
-                            {classifiedLevel}
-                          </span>
+                          <span className="text-[10px] block font-bold" style={{ color: themeSubtext }}>القراءة الحية</span>
+                          <span className="text-lg font-black text-violet-700 font-mono">{readingScore}%</span>
+                        </div>
+                        <div className="p-3 rounded-2xl border col-span-2 sm:col-span-1" style={{ backgroundColor: themeBg, borderColor: themeCardBorder }}>
+                          <span className="text-[10px] block font-bold" style={{ color: themeSubtext }}>المستوى العام</span>
+                          <span className="text-xs font-black" style={{ color: resolvedLight.accentInk }}>{classifiedLevel}</span>
                         </div>
                       </div>
 
-                      {/* Overall Composite Score Bar */}
+                      {/* Overall Composite Score & Recommended Halaqah */}
                       <div
-                        className="p-3 rounded-2xl border flex items-center justify-between"
+                        className="p-3.5 rounded-2xl border-2 flex items-center justify-between flex-wrap gap-2"
                         style={{ backgroundColor: resolvedLight.accentSoft, borderColor: resolvedLight.accentSoftBorder }}
                       >
-                        <span className="font-bold" style={{ color: themeText }}>المعدل العام المركب للفحص التشخيصي:</span>
-                        <span className="text-base font-black font-mono" style={{ color: resolvedLight.accentInk }}>{overallScore}%</span>
+                        <div>
+                          <span className="font-black block" style={{ color: themeText }}>المعدل العام المركب للفحص التشخيصي:</span>
+                          {(appDiagnosticToView.recommendedHalaqahName || pa?.diagnosticReport) && (
+                            <span className="text-[11px] font-bold" style={{ color: themeSubtext }}>
+                              {appDiagnosticToView.recommendedHalaqahName ? `الحلقة المرشحة: ${appDiagnosticToView.recommendedHalaqahName}` : ''}
+                            </span>
+                          )}
+                        </div>
+                        <span className="text-lg font-black font-mono" style={{ color: resolvedLight.accentInk }}>{overallScore}%</span>
                       </div>
+
+                      {/* Detailed Diagnostic Report */}
+                      {pa?.diagnosticReport && (
+                        <div
+                          className="p-4 rounded-2xl border space-y-1.5"
+                          style={{ backgroundColor: themeBg, borderColor: themeCardBorder }}
+                        >
+                          <span className="text-xs font-black flex items-center gap-1.5" style={{ color: resolvedLight.accentInk }}>
+                            <Sparkles className="w-4 h-4" />
+                            التقرير التشخيصي المفصل بالذكاء الاصطناعي:
+                          </span>
+                          <p className="text-xs font-bold leading-relaxed whitespace-pre-wrap" style={{ color: themeText }}>
+                            {pa.diagnosticReport}
+                          </p>
+                        </div>
+                      )}
+
+                      {/* Akmal Voice Recitation Analysis (Yellow Harakah / Red Word Errors) */}
+                      {akmalResults.length > 0 && (
+                        <div className="space-y-2.5 pt-1">
+                          <h4 className="font-heading font-black text-sm flex items-center gap-2" style={{ color: resolvedLight.accentInk }}>
+                            <Flame className="w-4 h-4" />
+                            <span>تحليل التسميع الصوتي (أكمل) — الأصفر خطأ حركة والأحمر خطأ كلمة:</span>
+                          </h4>
+                          <div className="space-y-2.5">
+                            {akmalResults.map((akRes, aIdx) => (
+                              <div
+                                key={akRes.questionId || aIdx}
+                                className="p-3.5 rounded-2xl border-2 space-y-2"
+                                style={{ backgroundColor: themeBg, borderColor: themeCardBorder }}
+                              >
+                                <div className="flex items-center justify-between flex-wrap gap-2">
+                                  <span className="font-black text-xs" style={{ color: themeText }}>
+                                    مقطع {aIdx + 1}: {akRes.surahName}
+                                  </span>
+                                  <div className="flex items-center gap-2">
+                                    <span className="text-[11px] font-mono font-black px-2 py-0.5 rounded-lg bg-emerald-100 text-emerald-800 border border-emerald-300">
+                                      الحفظ {akRes.wordAccuracyScore}%
+                                    </span>
+                                    <span className="text-[11px] font-mono font-black px-2 py-0.5 rounded-lg bg-amber-100 text-amber-900 border border-amber-300">
+                                      التجويد والتشكيل {akRes.tajweedScore}%
+                                    </span>
+                                  </div>
+                                </div>
+
+                                {akRes.tokens && akRes.tokens.length > 0 && (
+                                  <div
+                                    className="p-3 rounded-xl border flex flex-wrap gap-1.5 leading-loose text-sm font-bold"
+                                    style={{ backgroundColor: themeCard, borderColor: themeCardBorder }}
+                                  >
+                                    {akRes.tokens.map((tok, tIdx) => {
+                                      let badgeStyle = 'bg-emerald-50 text-emerald-900 border-emerald-200';
+                                      if (tok.status === 'harakah_error') {
+                                        badgeStyle = 'bg-amber-200 text-amber-950 border-amber-500 underline decoration-amber-600';
+                                      } else if (tok.status === 'word_error' || tok.status === 'missing') {
+                                        badgeStyle = 'bg-red-100 text-red-900 border-red-400 line-through';
+                                      }
+                                      return (
+                                        <span
+                                          key={tIdx}
+                                          title={tok.note || (tok.spoken ? `نطقها: ${tok.spoken}` : '')}
+                                          className={`px-1.5 py-0.5 rounded-lg border ${badgeStyle}`}
+                                        >
+                                          {tok.expected}
+                                        </span>
+                                      );
+                                    })}
+                                  </div>
+                                )}
+
+                                {akRes.feedback && (
+                                  <p
+                                    className="text-[11px] px-2.5 py-1.5 rounded-lg border font-bold"
+                                    style={{ backgroundColor: themeCard, borderColor: themeCardBorder, color: themeSubtext }}
+                                  >
+                                    • {akRes.feedback}
+                                  </p>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Final Visible Passage Reading Breakdown */}
+                      {finalReadingResult && (
+                        <div
+                          className="p-3.5 rounded-2xl border-2 space-y-2"
+                          style={{ backgroundColor: themeBg, borderColor: themeCardBorder }}
+                        >
+                          <div className="flex items-center justify-between flex-wrap gap-2">
+                            <span className="font-black text-xs" style={{ color: resolvedLight.accentInk }}>
+                              تقييم مقطع القراءة الختامي المباشر ({finalReadingResult.surahName} - {finalReadingResult.ayahRange}):
+                            </span>
+                            <div className="flex items-center gap-2">
+                              <span className="font-mono font-black text-xs px-2.5 py-0.5 rounded-lg bg-emerald-100 text-emerald-900 border border-emerald-300">
+                                الدقة: {finalReadingResult.wordAccuracyScore}%
+                              </span>
+                              <span className="font-mono font-black text-xs px-2.5 py-0.5 rounded-lg bg-violet-100 text-violet-900 border border-violet-300">
+                                التجويد: {finalReadingResult.tajweedScore}%
+                              </span>
+                            </div>
+                          </div>
+                          {finalReadingResult.feedback && (
+                            <p className="text-[11px] font-bold" style={{ color: themeText }}>
+                              {finalReadingResult.feedback}
+                            </p>
+                          )}
+                        </div>
+                      )}
 
                       {/* Recommendations */}
                       {recommendations.length > 0 && (
@@ -3631,12 +3920,12 @@ export const ComplexPortalSettingsModal: React.FC<ComplexPortalSettingsModalProp
                         </div>
                       )}
 
-                      {/* Question by Question Inspector (All Questions with options, choice, correct answer, time) */}
+                      {/* Question by Question Inspector */}
                       {questionResults.length > 0 && (
                         <div className="space-y-3 pt-2">
-                          <h4 className="font-heading font-black text-sm text-cyan-300 flex items-center gap-2">
-                            <Award className="w-4 h-4 text-cyan-400" />
-                            <span>سجل الأسئلة التفصيلي ({questionResults.length} أسئلة) مع خيارات العرض وزمن الإجابة:</span>
+                          <h4 className="font-heading font-black text-sm flex items-center gap-2" style={{ color: resolvedLight.accentInk }}>
+                            <Award className="w-4 h-4" />
+                            <span>سجل الأسئلة التفصيلي ({questionResults.length} أسئلة):</span>
                           </h4>
 
                           <div className="space-y-3">
@@ -3654,44 +3943,43 @@ export const ComplexPortalSettingsModal: React.FC<ComplexPortalSettingsModalProp
                                   key={qIdx}
                                   className={`p-4 rounded-2xl border-2 space-y-2.5 transition-all ${
                                     isCorrect
-                                      ? 'bg-emerald-950/40 border-emerald-500/50'
-                                      : 'bg-red-950/40 border-red-500/50'
+                                      ? 'bg-emerald-50 border-emerald-300'
+                                      : 'bg-red-50 border-red-300'
                                   }`}
                                 >
-                                  {/* Question Title & Meta */}
                                   <div className="flex items-center justify-between flex-wrap gap-2">
                                     <div className="flex items-center gap-2">
                                       <span
-                                        className={`w-6 h-6 rounded-lg flex items-center justify-center font-bold text-xs font-mono ${
-                                          isCorrect ? 'bg-emerald-500 text-[#022c22]' : 'bg-red-500 text-white'
+                                        className={`w-6 h-6 rounded-lg flex items-center justify-center font-bold text-xs font-mono text-white ${
+                                          isCorrect ? 'bg-emerald-600' : 'bg-red-600'
                                         }`}
                                       >
                                         {qIdx + 1}
                                       </span>
-                                      <span className="font-black text-white text-xs sm:text-sm">
+                                      <span className="font-black text-xs sm:text-sm" style={{ color: themeText }}>
                                         {qRes.questionText}
                                       </span>
                                     </div>
 
                                     <div className="flex items-center gap-1.5 text-[11px] font-bold">
                                       {qRes.difficulty && (
-                                        <span className="px-2 py-0.5 rounded-md bg-white/10 text-amber-300 text-[10px]">
+                                        <span className="px-2 py-0.5 rounded-md bg-amber-100 text-amber-900 border border-amber-300 text-[10px]">
                                           {qRes.difficulty === 'easy' ? 'سهل' : qRes.difficulty === 'hard' ? 'متقدم' : 'متوسط'}
                                         </span>
                                       )}
-                                      <span className="px-2 py-0.5 rounded-md bg-white/10 text-slate-300 font-mono">
+                                      <span className="px-2 py-0.5 rounded-md border font-mono" style={{ backgroundColor: themeCard, borderColor: themeCardBorder, color: themeSubtext }}>
                                         {timeSec}ث
                                       </span>
                                       {isTimedOut && (
-                                        <span className="px-2 py-0.5 rounded-md bg-red-500/30 text-red-300 border border-red-500/50">
+                                        <span className="px-2 py-0.5 rounded-md bg-red-100 text-red-800 border border-red-300">
                                           انتهت المهلة
                                         </span>
                                       )}
                                       <span
-                                        className={`px-2 py-0.5 rounded-md font-black ${
+                                        className={`px-2 py-0.5 rounded-md font-black border ${
                                           isCorrect
-                                            ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
-                                            : 'bg-red-500/20 text-red-300 border border-red-500/40'
+                                            ? 'bg-emerald-100 text-emerald-900 border-emerald-400'
+                                            : 'bg-red-100 text-red-900 border-red-400'
                                         }`}
                                       >
                                         {isCorrect ? 'إجابة صحيحة ✓' : 'إجابة خاطئة ✗'}
@@ -3699,18 +3987,17 @@ export const ComplexPortalSettingsModal: React.FC<ComplexPortalSettingsModalProp
                                     </div>
                                   </div>
 
-                                  {/* Options Display (Showing Actual Order Shown to Student) */}
                                   {optionsOrder.length > 0 && (
                                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-1">
                                       {optionsOrder.map((opt, oIdx) => {
                                         const isStudentChoice = selectedOption === opt;
                                         const isCorrectAns = correctAns === opt;
 
-                                        let optClass = 'bg-white/5 border-white/10 text-slate-300';
+                                        let optClass = 'bg-white border-slate-200 text-slate-800';
                                         if (isCorrectAns) {
-                                          optClass = 'bg-emerald-500/20 border-emerald-500 text-emerald-200 font-black';
+                                          optClass = 'bg-emerald-100 border-emerald-500 text-emerald-950 font-black';
                                         } else if (isStudentChoice && !isCorrect) {
-                                          optClass = 'bg-red-500/20 border-red-500 text-red-200 line-through';
+                                          optClass = 'bg-red-100 border-red-400 text-red-900 line-through';
                                         }
 
                                         return (
@@ -3720,12 +4007,12 @@ export const ComplexPortalSettingsModal: React.FC<ComplexPortalSettingsModalProp
                                           >
                                             <span>{opt}</span>
                                             {isStudentChoice && (
-                                              <span className="text-[10px] px-1.5 py-0.5 rounded bg-black/40 text-amber-300 font-bold shrink-0">
+                                              <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300 font-bold shrink-0">
                                                 اختيار الطالب
                                               </span>
                                             )}
                                             {isCorrectAns && !isStudentChoice && (
-                                              <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/40 text-emerald-200 font-bold shrink-0">
+                                              <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-200 text-emerald-950 font-bold shrink-0">
                                                 الصواب المعتمد
                                               </span>
                                             )}
@@ -3735,9 +4022,11 @@ export const ComplexPortalSettingsModal: React.FC<ComplexPortalSettingsModalProp
                                     </div>
                                   )}
 
-                                  {/* Pedagogical Explanation or Quran Reference */}
                                   {explanation && (
-                                    <p className="text-[11px] text-slate-300 bg-black/30 p-2 rounded-xl border border-white/5 font-bold">
+                                    <p
+                                      className="text-[11px] p-2 rounded-xl border font-bold"
+                                      style={{ backgroundColor: themeCard, borderColor: themeCardBorder, color: themeSubtext }}
+                                    >
                                       💡 التوضيح القرآني والمرجع: {explanation}
                                     </p>
                                   )}
@@ -3748,16 +4037,19 @@ export const ComplexPortalSettingsModal: React.FC<ComplexPortalSettingsModalProp
                         </div>
                       )}
 
-                      {/* Conversation Transcript with the AI Quran Assistant */}
+                      {/* Conversation Transcript */}
                       {appDiagnosticToView.conversationTranscript && appDiagnosticToView.conversationTranscript.length > 0 && (
-                        <div className="p-4 rounded-2xl bg-black/40 border border-[#065f46] space-y-3 pt-3">
+                        <div
+                          className="p-4 rounded-2xl border space-y-3 pt-3"
+                          style={{ backgroundColor: themeBg, borderColor: themeCardBorder }}
+                        >
                           <div className="flex items-center justify-between flex-wrap gap-2">
-                            <h4 className="font-heading font-black text-sm text-amber-300 flex items-center gap-2">
-                              <MessageCircle className="w-4 h-4 text-amber-400" />
-                              <span>سجل المحادثة والتفاعل الكامل مع المساعد القرآني الذكي ({appDiagnosticToView.conversationTranscript.length} رسالة):</span>
+                            <h4 className="font-heading font-black text-sm flex items-center gap-2" style={{ color: resolvedLight.accentInk }}>
+                              <MessageCircle className="w-4 h-4" />
+                              <span>سجل التفاعل والمحادثة ({appDiagnosticToView.conversationTranscript.length} رسالة):</span>
                             </h4>
-                            <span className="text-[10px] text-slate-400 font-mono">
-                              حوار تفاعلي موثق
+                            <span className="text-[10px] font-mono" style={{ color: themeSubtext }}>
+                              موثق سحابياً
                             </span>
                           </div>
 
@@ -3767,17 +4059,18 @@ export const ComplexPortalSettingsModal: React.FC<ComplexPortalSettingsModalProp
                               return (
                                 <div
                                   key={mIdx}
-                                  className={`p-3 rounded-xl border text-xs space-y-1 ${
-                                    isUser
-                                      ? 'bg-amber-400/10 border-amber-400/30 text-amber-200 mr-4'
-                                      : 'bg-white/5 border-white/10 text-slate-200 ml-4'
-                                  }`}
+                                  className="p-3 rounded-xl border text-xs space-y-1"
+                                  style={{
+                                    backgroundColor: isUser ? resolvedLight.accentSoft : themeCard,
+                                    borderColor: isUser ? resolvedLight.accentSoftBorder : themeCardBorder,
+                                    color: themeText
+                                  }}
                                 >
                                   <div className="flex items-center justify-between text-[10px]">
-                                    <span className="font-black text-amber-300">
+                                    <span className="font-black" style={{ color: resolvedLight.accentInk }}>
                                       {msg.sender === 'ai' ? '🤖 المساعد القرآني الذكي' : (typeof msg.sender === 'string' && msg.sender.includes('نظام') ? msg.sender : `👤 ${appDiagnosticToView.studentName}`)}
                                     </span>
-                                    <span className="font-mono text-slate-400">{msg.timestamp}</span>
+                                    <span className="font-mono" style={{ color: themeSubtext }}>{msg.timestamp}</span>
                                   </div>
                                   <p className="leading-relaxed font-bold whitespace-pre-wrap">{msg.text}</p>
                                 </div>
@@ -3788,13 +4081,7 @@ export const ComplexPortalSettingsModal: React.FC<ComplexPortalSettingsModalProp
                       )}
                     </>
                   );
-                })() : (
-                  <div className="p-8 text-center space-y-2 bg-black/30 rounded-2xl border border-white/10">
-                    <p className="text-slate-300 font-bold">
-                      هذا الطلب مسجل مسبقاً قبل تفعيل محرك الفحص التشخيصي المباشر.
-                    </p>
-                  </div>
-                )}
+                })()}
               </div>
 
               {/* Footer Actions */}
@@ -3802,11 +4089,12 @@ export const ComplexPortalSettingsModal: React.FC<ComplexPortalSettingsModalProp
                 <button
                   type="button"
                   onClick={() => setAppDiagnosticToView(null)}
-                  className="w-full sm:w-auto px-5 py-3 min-h-[44px] rounded-2xl border-2 border-b-4 text-xs font-black text-slate-300 hover:text-white cursor-pointer active:translate-y-[2px] active:border-b-2 shadow-sm flex items-center justify-center"
+                  className="w-full sm:w-auto px-5 py-3 min-h-[44px] rounded-2xl border-2 border-b-4 text-xs font-black cursor-pointer active:translate-y-[2px] active:border-b-2 shadow-sm flex items-center justify-center"
                   style={{
                     backgroundColor: themeBg,
                     borderColor: themeCardBorder,
-                    borderBottomColor: themeCardShadow
+                    borderBottomColor: themeCardShadow,
+                    color: themeText
                   }}
                 >
                   إغلاق الفحص
@@ -3832,7 +4120,7 @@ export const ComplexPortalSettingsModal: React.FC<ComplexPortalSettingsModalProp
                       const app = appDiagnosticToView;
                       setAppDiagnosticToView(null);
                       setAppToAccept(app);
-                      setTargetHalaqahId(app.preferredHalaqahId || halaqahs[0]?.id || '');
+                      setTargetHalaqahId(app.preferredHalaqahId || app.recommendedHalaqahId || halaqahs[0]?.id || '');
                     }}
                     className="w-full sm:w-auto justify-center min-h-[44px] px-3.5 py-2.5 rounded-2xl bg-[#58cc02] text-white text-xs font-black shadow-md cursor-pointer flex items-center gap-1 border-2 border-[#58cc02] border-b-4 border-b-[#46a302] active:translate-y-[2px] active:border-b-2 hover:brightness-110 transition-all"
                   >
@@ -3847,31 +4135,40 @@ export const ComplexPortalSettingsModal: React.FC<ComplexPortalSettingsModalProp
 
         {/* Plan Editor Modal Before Approving */}
         {appPlanToEdit && (
-          <div className="fixed inset-0 z-[10010] bg-black/85 backdrop-blur-md flex items-center justify-center p-2.5 sm:p-5 overflow-y-auto" dir="rtl">
+          <div className="fixed inset-0 z-[10010] bg-black/75 backdrop-blur-md flex items-center justify-center p-2.5 sm:p-5 overflow-y-auto" dir="rtl">
             <div
-              className="w-full max-w-lg rounded-2xl sm:rounded-3xl border-2 border-b-4 p-4 sm:p-7 space-y-4 shadow-2xl my-auto animate-fadeIn text-right text-white max-h-[92vh] overflow-y-auto"
+              className="w-full max-w-lg rounded-2xl sm:rounded-3xl border-2 border-b-4 p-4 sm:p-7 space-y-4 shadow-2xl my-auto animate-fadeIn text-right max-h-[92vh] overflow-y-auto"
               style={{
                 backgroundColor: themeCard,
-                borderColor: '#10b981',
-                borderBottomColor: '#059669'
+                borderColor: themeAccent,
+                borderBottomColor: themeAccentShadow,
+                color: themeText
               }}
             >
               <div className="flex items-center justify-between border-b pb-3" style={{ borderColor: themeCardBorder }}>
                 <div className="flex items-center gap-2.5">
-                  <div className="w-9 h-9 rounded-xl bg-emerald-500/20 text-emerald-300 flex items-center justify-center border border-emerald-500/30 shrink-0">
+                  <div
+                    className="w-9 h-9 rounded-xl flex items-center justify-center border shrink-0"
+                    style={{
+                      backgroundColor: resolvedLight.accentSoft,
+                      borderColor: resolvedLight.accentSoftBorder,
+                      color: resolvedLight.accentInk
+                    }}
+                  >
                     <Edit3 className="w-5 h-5" />
                   </div>
                   <div>
-                    <h3 className="text-base font-black text-white">
+                    <h3 className="text-base font-black" style={{ color: themeText }}>
                       تعديل الخطة المقترحة: {appPlanToEdit.studentName}
                     </h3>
-                    <p className="text-xs text-slate-300 font-bold">تخصيص الأوجه ومسار التسميع قبل الاعتماد</p>
+                    <p className="text-xs font-bold" style={{ color: themeSubtext }}>تخصيص الأوجه ومسار التسميع قبل الاعتماد</p>
                   </div>
                 </div>
                 <button
                   type="button"
                   onClick={() => setAppPlanToEdit(null)}
-                  className="min-w-[36px] min-h-[36px] flex items-center justify-center p-1 rounded-lg text-slate-400 hover:text-white cursor-pointer"
+                  className="min-w-[36px] min-h-[36px] flex items-center justify-center p-1.5 rounded-xl border cursor-pointer hover:opacity-80"
+                  style={{ backgroundColor: themeBg, borderColor: themeCardBorder, color: themeSubtext }}
                 >
                   <X className="w-5 h-5" />
                 </button>
@@ -3880,15 +4177,16 @@ export const ComplexPortalSettingsModal: React.FC<ComplexPortalSettingsModalProp
               <div className="space-y-3.5 text-xs">
                 {/* Halaqah Picker */}
                 <div className="space-y-1.5">
-                  <label className="font-bold text-emerald-300 block">الحلقة القرآنية (القوائم):</label>
+                  <label className="font-bold block" style={{ color: resolvedLight.accentInk }}>الحلقة القرآنية:</label>
                   <select
                     value={editPlanHalaqahId}
                     onChange={e => setEditPlanHalaqahId(e.target.value)}
-                    className="w-full border-2 border-b-4 rounded-2xl py-3 px-3.5 text-xs font-black text-white outline-none cursor-pointer shadow-sm active:translate-y-[1px] transition-all"
+                    className="w-full border-2 border-b-4 rounded-2xl py-3 px-3.5 text-xs font-black outline-none cursor-pointer shadow-sm active:translate-y-[1px] transition-all"
                     style={{
                       backgroundColor: themeBg,
                       borderColor: themeCardBorder,
-                      borderBottomColor: themeCardShadow
+                      borderBottomColor: themeCardShadow,
+                      color: themeText
                     }}
                   >
                     {halaqahs.map(h => (
@@ -3901,15 +4199,16 @@ export const ComplexPortalSettingsModal: React.FC<ComplexPortalSettingsModalProp
 
                 {/* Path Type */}
                 <div className="space-y-1.5">
-                  <label className="font-bold text-emerald-300 block">نوع المسار القرآني (القوائم):</label>
+                  <label className="font-bold block" style={{ color: resolvedLight.accentInk }}>نوع المسار القرآني:</label>
                   <select
                     value={editPlanPathType}
                     onChange={e => setEditPlanPathType(e.target.value)}
-                    className="w-full border-2 border-b-4 rounded-2xl py-3 px-3.5 text-xs font-black text-white outline-none cursor-pointer shadow-sm active:translate-y-[1px] transition-all"
+                    className="w-full border-2 border-b-4 rounded-2xl py-3 px-3.5 text-xs font-black outline-none cursor-pointer shadow-sm active:translate-y-[1px] transition-all"
                     style={{
                       backgroundColor: themeBg,
                       borderColor: themeCardBorder,
-                      borderBottomColor: themeCardShadow
+                      borderBottomColor: themeCardShadow,
+                      color: themeText
                     }}
                   >
                     <option value="standard_memorization">الحفظ المتدرج القياسي</option>
@@ -3922,7 +4221,7 @@ export const ComplexPortalSettingsModal: React.FC<ComplexPortalSettingsModalProp
                 {/* Daily New Faces */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div className="space-y-1.5">
-                    <label className="font-bold text-slate-300 block">أوجه الحفظ الجديد يومياً:</label>
+                    <label className="font-bold block" style={{ color: themeSubtext }}>أوجه الحفظ الجديد يومياً:</label>
                     <input
                       type="number"
                       step="0.5"
@@ -3930,18 +4229,19 @@ export const ComplexPortalSettingsModal: React.FC<ComplexPortalSettingsModalProp
                       max="10"
                       value={editPlanNewFaces}
                       onChange={e => setEditPlanNewFaces(Number(e.target.value))}
-                      className="w-full border-2 border-b-4 rounded-2xl py-2.5 px-3.5 text-center font-black text-amber-300 outline-none shadow-sm"
+                      className="w-full border-2 border-b-4 rounded-2xl py-2.5 px-3.5 text-center font-black outline-none shadow-sm"
                       style={{
                         backgroundColor: themeBg,
                         borderColor: themeCardBorder,
-                        borderBottomColor: themeCardShadow
+                        borderBottomColor: themeCardShadow,
+                        color: resolvedLight.accentInk
                       }}
                     />
                   </div>
 
                   {/* Daily Review Faces */}
                   <div className="space-y-1.5">
-                    <label className="font-bold text-slate-300 block">أوجه المراجعة اليومية:</label>
+                    <label className="font-bold block" style={{ color: themeSubtext }}>أوجه المراجعة اليومية:</label>
                     <input
                       type="number"
                       step="1"
@@ -3949,7 +4249,7 @@ export const ComplexPortalSettingsModal: React.FC<ComplexPortalSettingsModalProp
                       max="40"
                       value={editPlanReviewFaces}
                       onChange={e => setEditPlanReviewFaces(Number(e.target.value))}
-                      className="w-full border-2 border-b-4 rounded-2xl py-2.5 px-3.5 text-center font-black text-emerald-300 outline-none shadow-sm"
+                      className="w-full border-2 border-b-4 rounded-2xl py-2.5 px-3.5 text-center font-black text-emerald-700 outline-none shadow-sm"
                       style={{
                         backgroundColor: themeBg,
                         borderColor: themeCardBorder,
@@ -3965,11 +4265,12 @@ export const ComplexPortalSettingsModal: React.FC<ComplexPortalSettingsModalProp
                 <button
                   type="button"
                   onClick={() => setAppPlanToEdit(null)}
-                  className="w-full sm:w-auto py-3 px-5 min-h-[44px] rounded-2xl border-2 border-b-4 text-xs font-black text-slate-300 hover:text-white cursor-pointer active:translate-y-[2px] active:border-b-2 shadow-sm flex items-center justify-center"
+                  className="w-full sm:w-auto py-3 px-5 min-h-[44px] rounded-2xl border-2 border-b-4 text-xs font-black cursor-pointer active:translate-y-[2px] active:border-b-2 shadow-sm flex items-center justify-center"
                   style={{
                     backgroundColor: themeBg,
                     borderColor: themeCardBorder,
-                    borderBottomColor: themeCardShadow
+                    borderBottomColor: themeCardShadow,
+                    color: themeText
                   }}
                 >
                   إلغاء

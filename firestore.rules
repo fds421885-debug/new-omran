@@ -210,5 +210,29 @@ service cloud.firestore {
         && incoming().studentId is string;
       allow update, delete: if isValidId(purchaseId);
     }
+
+    // Platform Error Monitor Logs (مكتشف الأخطاء للمبرمج)
+    match /platform_errors/{errorId} {
+      allow read: if true;
+      allow create, update: if isValidId(errorId)
+        && (incoming().title is string || (resource != null && resource.data.title is string));
+      allow delete: if isValidId(errorId);
+    }
+
+    // Background Student Placement Analysis Jobs
+    match /placement_jobs/{jobId} {
+      allow read: if true;
+      allow create, update: if isValidId(jobId)
+        && (incoming().status is string || (resource != null && resource.data.status is string));
+      allow delete: if isValidId(jobId);
+    }
+
+    // Automated Server Scheduler Run Locks
+    match /scheduled_jobs/{jobId} {
+      allow read: if true;
+      allow create, update: if isValidId(jobId)
+        && (incoming().jobType is string || (resource != null && resource.data.jobType is string));
+      allow delete: if isValidId(jobId);
+    }
   }
 }

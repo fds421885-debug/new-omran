@@ -893,11 +893,33 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   // ==========================================
   // 4. General Settings State & Handlers
   // ==========================================
+  const DEFAULT_WEEKDAY_IDS = ['sun', 'mon', 'tue', 'wed', 'thu'];
+  const ALL_WEEKDAY_ITEMS = [
+    { id: 'sun', label: 'الأحد' },
+    { id: 'mon', label: 'الإثنين' },
+    { id: 'tue', label: 'الثلاثاء' },
+    { id: 'wed', label: 'الأربعاء' },
+    { id: 'thu', label: 'الخميس' },
+    { id: 'fri', label: 'الجمعة' },
+    { id: 'sat', label: 'السبت' }
+  ];
+
+  const resolveDaysForCount = (count: number): string[] => {
+    const clamped = Math.max(1, Math.min(7, Number(count) || 5));
+    if (clamped <= 5) return ALL_WEEKDAY_ITEMS.slice(0, clamped).map(d => d.id);
+    if (clamped === 6) return ['sun', 'mon', 'tue', 'wed', 'thu', 'sat'];
+    return ALL_WEEKDAY_ITEMS.map(d => d.id);
+  };
+
   const [generalForm, setGeneralForm] = useState({
     halaqahName: settings.halaqahName || '',
     complexName: activeComplex?.name || settings.complexName || '',
     allowStudentRegistration: settings.allowStudentRegistration ?? true,
-    workDaysPerWeek: settings.workDaysPerWeek ?? 5
+    workDaysPerWeek: settings.workDaysPerWeek ?? 5,
+    workDaysNames:
+      settings.workDaysNames && settings.workDaysNames.length > 0
+        ? settings.workDaysNames
+        : resolveDaysForCount(settings.workDaysPerWeek ?? 5)
   });
 
   const [customApiUrl, setCustomApiUrl] = useState(() => ApiConfig.getBaseUrl());
@@ -932,12 +954,31 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   // Synchronize generalForm & themeColors whenever activeComplex, settings, or modal open status changes
   useEffect(() => {
     if (isOpen) {
+      const initialNames =
+        settings.workDaysNames && settings.workDaysNames.length > 0
+          ? settings.workDaysNames
+          : resolveDaysForCount(settings.workDaysPerWeek ?? 5);
       setGeneralForm({
         halaqahName: settings.halaqahName || '',
         complexName: activeComplex?.name || settings.complexName || '',
         allowStudentRegistration: settings.allowStudentRegistration ?? true,
-        workDaysPerWeek: settings.workDaysPerWeek ?? 5
+        workDaysPerWeek: settings.workDaysPerWeek ?? initialNames.length ?? 5,
+        workDaysNames: initialNames
       });
+      // Also pull freshest plan schedule config so HalaqahPlansTab <-> SettingsModal always agree
+      if (activeComplex?.id) {
+        OmranDataService.loadPlanScheduleConfig(activeComplex.id)
+          .then(cfg => {
+            if (cfg?.selectedDays && cfg.selectedDays.length > 0) {
+              setGeneralForm(prev => ({
+                ...prev,
+                workDaysPerWeek: cfg.selectedDays.length,
+                workDaysNames: cfg.selectedDays
+              }));
+            }
+          })
+          .catch(() => {});
+      }
       const effTheme = activeComplex?.theme || settings?.theme;
       const normalized = normalizeInitialTheme(effTheme);
       setThemeColors(normalized);
@@ -1063,15 +1104,41 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         isCustomized: true
       };
 
+      const finalWorkDaysNames =
+        generalForm.workDaysNames && generalForm.workDaysNames.length > 0
+          ? generalForm.workDaysNames
+          : resolveDaysForCount(generalForm.workDaysPerWeek);
+
       await onUpdateSettings({
         halaqahName: generalForm.halaqahName.trim(),
         complexName: generalForm.complexName.trim() || activeComplex?.name || settings.complexName,
         allowStudentRegistration: generalForm.allowStudentRegistration,
-        workDaysPerWeek: Number(generalForm.workDaysPerWeek) || 5,
+        workDaysPerWeek: finalWorkDaysNames.length,
+        workDaysNames: finalWorkDaysNames,
         theme: savedTheme
       });
 
       const targetComplex = activeComplex || complexes[0];
+      if (targetComplex) {
+        try {
+          const existingPlanCfg = await OmranDataService.loadPlanScheduleConfig(targetComplex.id);
+          await OmranDataService.savePlanScheduleConfig(
+            {
+              ...(existingPlanCfg || {
+                complexId: targetComplex.id,
+                dailyHours: 2,
+                strategyPreset: 'tathbeet_first'
+              }),
+              complexId: targetComplex.id,
+              selectedDays: finalWorkDaysNames,
+              workdaysCount: finalWorkDaysNames.length,
+              updatedAt: new Date().toISOString()
+            },
+            targetComplex.id
+          );
+        } catch {}
+      }
+
       if (targetComplex && onSaveComplex) {
         const updatedComplex: QuranComplex = {
           ...targetComplex,
@@ -2688,17 +2755,56 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                   <div>
                     <label className="block text-xs font-black mb-1.5" style={{ color: tText }}>
-                      أيام العمل الأسبوعية
+                      أيام العمل الأسبوعية (مرتبطة تلقائياً بقسم ضبط الخطط)
                     </label>
                     <DuoSettingsSelect
                       value={String(generalForm.workDaysPerWeek)}
-                      onChange={val => setGeneralForm({ ...generalForm, workDaysPerWeek: Number(val) })}
+                      onChange={val => {
+                        const cnt = Number(val) || 5;
+                        setGeneralForm({
+                          ...generalForm,
+                          workDaysPerWeek: cnt,
+                          workDaysNames: resolveDaysForCount(cnt)
+                        });
+                      }}
                       options={[1, 2, 3, 4, 5, 6, 7].map(d => ({
                         value: String(d),
                         label: d === 1 ? 'يوم واحد أسبوعياً' : d === 2 ? 'يومان أسبوعياً' : `${d} أيام أسبوعياً`
                       }))}
                       {...tSelectProps}
                     />
+                    <div className="flex flex-wrap gap-1.5 mt-2">
+                      {ALL_WEEKDAY_ITEMS.map((day) => {
+                        const isSelected = generalForm.workDaysNames.includes(day.id);
+                        return (
+                          <button
+                            key={day.id}
+                            type="button"
+                            onClick={() => {
+                              const exists = generalForm.workDaysNames.includes(day.id);
+                              if (exists && generalForm.workDaysNames.length <= 1) return;
+                              const rawNext = exists
+                                ? generalForm.workDaysNames.filter(d => d !== day.id)
+                                : [...generalForm.workDaysNames, day.id];
+                              const ordered = ALL_WEEKDAY_ITEMS.map(d => d.id).filter(id => rawNext.includes(id));
+                              setGeneralForm({
+                                ...generalForm,
+                                workDaysNames: ordered,
+                                workDaysPerWeek: ordered.length
+                              });
+                            }}
+                            className="px-2.5 py-1 rounded-xl border text-[11px] font-black cursor-pointer transition-all"
+                            style={
+                              isSelected
+                                ? { backgroundColor: tAccent, borderColor: tAccent, color: getContrastTextColor(tAccent) }
+                                : { backgroundColor: tPrimary, borderColor: tBorder, color: tText }
+                            }
+                          >
+                            {day.label}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
 
                   {/* ONLY DEVELOPER CAN TOGGLE PUBLIC STUDENT REGISTRATION */}

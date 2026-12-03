@@ -1020,8 +1020,39 @@ export const EvaluationTab: React.FC<EvaluationTabProps> = ({
 
   // UI state
   const [isSaving, setIsSaving] = useState(false);
+  const [autoSaveStatus, setAutoSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [saveSuccessMsg, setSaveSuccessMsg] = useState('');
   const [isGeneratingTomPlan, setIsGeneratingTomPlan] = useState<boolean>(false);
+  const [activeQuranicDayBanner, setActiveQuranicDayBanner] = useState<string>('');
+  const isHydratingSessionRef = useRef<boolean>(true);
+  const justSavedLocallyKeyRef = useRef<string>('');
+  const autoSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hasPendingAutoSaveRef = useRef<boolean>(false);
+  const latestAutoSaveFnRef = useRef<(() => Promise<void>) | null>(null);
+
+  // Load Complex PlanScheduleConfig to detect active Quranic Days
+  useEffect(() => {
+    let mounted = true;
+    OmranDataService.loadPlanScheduleConfig(activeComplexId)
+      .then((cfg) => {
+        if (!mounted || !cfg?.quranicDays || cfg.quranicDays.length === 0) {
+          if (mounted) setActiveQuranicDayBanner('');
+          return;
+        }
+        const match = cfg.quranicDays.find((qd) => {
+          const s = (qd.startDate || '').split('T')[0];
+          const e = (qd.endDate || '').split('T')[0];
+          return s && e && selectedDate >= s && selectedDate <= e;
+        });
+        if (mounted) {
+          setActiveQuranicDayBanner(match ? match.title : '');
+        }
+      })
+      .catch(() => {});
+    return () => {
+      mounted = false;
+    };
+  }, [activeComplexId, selectedDate]);
 
   // Criteria Management Modal state
   const [isManageCriteriaListOpen, setIsManageCriteriaListOpen] = useState(false);
@@ -1547,11 +1578,29 @@ export const EvaluationTab: React.FC<EvaluationTabProps> = ({
     setMushafAyahErrors(isolatedStudentErrors);
 
     // Prevent background evaluations/criteria snapshots from clobbering form edits for the same student & date
-    const sessionKey = `${activeStudent.id}__${selectedDate}__${existing ? 'eval' : 'new'}`;
-    if (loadedStudentSessionKeyRef.current === sessionKey) {
+    const sessionKey = `${activeStudent.id}__${selectedDate}`;
+    const modeKey = `${sessionKey}__${existing ? 'eval' : 'new'}`;
+    if (
+      loadedStudentSessionKeyRef.current === modeKey ||
+      (existing && justSavedLocallyKeyRef.current === sessionKey)
+    ) {
+      loadedStudentSessionKeyRef.current = modeKey;
       return;
     }
-    loadedStudentSessionKeyRef.current = sessionKey;
+
+    // Flush any unsaved edits from previous student/date before switching
+    if (hasPendingAutoSaveRef.current && latestAutoSaveFnRef.current) {
+      if (autoSaveTimerRef.current) {
+        clearTimeout(autoSaveTimerRef.current);
+        autoSaveTimerRef.current = null;
+      }
+      hasPendingAutoSaveRef.current = false;
+      latestAutoSaveFnRef.current().catch(() => {});
+    }
+
+    isHydratingSessionRef.current = true;
+    loadedStudentSessionKeyRef.current = modeKey;
+    setAutoSaveStatus('idle');
 
     setAutoFilledNotice('');
 
@@ -1882,10 +1931,44 @@ export const EvaluationTab: React.FC<EvaluationTabProps> = ({
           }
         ]);
       } else {
-        // Check if student has an active AI Plan or Memorization Plan first!
+        // Check if student has an active AI Plan, nextDayAssignment, firstWeekPlan, or Memorization Plan first!
         const aiAssignment = activeStudent.aiPlan?.currentDailyAssignment;
         const planAssignment = activeStudent.memorizationPlan?.nextDayAssignment;
-        
+        const directNextAssignment = activeStudent.nextDayAssignment;
+        const firstWeekItems = activeStudent.firstWeekPlan;
+
+        const parseTextToPortion = (rawText?: string, fallbackSurah = 78, fallbackAyah = 1) => {
+          const text = (rawText || '').trim();
+          let foundSurah = fallbackSurah;
+          if (text) {
+            const matchedSurah = QURAN_SURAHS.find(s => text.includes(s.name));
+            if (matchedSurah) foundSurah = matchedSurah.number;
+          }
+          const nums = (text.match(/\d+/g) || []).map(Number).filter(n => !isNaN(n) && n > 0);
+          const startA = nums.length > 0 ? nums[0] : fallbackAyah;
+          const sInfo = getSurahInfo(foundSurah);
+          const clampedStart = Math.max(1, Math.min(startA, sInfo.numberOfAyahs));
+          if (nums.length >= 2 && nums[1] >= clampedStart) {
+            return {
+              fromSurah: foundSurah,
+              fromAyah: clampedStart,
+              toSurah: foundSurah,
+              toAyah: Math.min(nums[1], sInfo.numberOfAyahs)
+            };
+          }
+          const pace = activeStudent.memorizationPlan?.dailyNewPages ||
+            (activeStudent.dailyNewTarget?.includes('وجهين') ? 2.0 :
+             activeStudent.dailyNewTarget?.includes('ربع') ? 0.25 :
+             activeStudent.dailyNewTarget?.includes('وجه واحد') ? 1.0 : 0.5);
+          const p = calculatePortionFromPace(foundSurah, clampedStart, pace);
+          return {
+            fromSurah: p.fromSurah,
+            fromAyah: p.fromAyah,
+            toSurah: p.toSurah,
+            toAyah: p.toAyah
+          };
+        };
+
         let todayStartS = activeStudent.currentSurah || 78;
         let todayStartA = activeStudent.currentAyah || 1;
         let todayEndS = todayStartS;
@@ -1910,6 +1993,30 @@ export const EvaluationTab: React.FC<EvaluationTabProps> = ({
           const toInfo = getSurahInfo(todayEndS);
           const loadedText = formatQuranPortion(sInfo.name, todayStartA, todayEndA, sInfo.numberOfAyahs, 'حفظ جديد', toInfo.name, toInfo.numberOfAyahs);
           planNotice = `تم تحميل وتجهيز ورد اليوم ومقرر الغد مباشرة من الخطة القرآنية الذكية للطالب: ${loadedText}`;
+        } else if (directNextAssignment?.newMemorization || directNextAssignment?.newDescription) {
+          const nextDesc = directNextAssignment.newMemorization || directNextAssignment.newDescription || '';
+          const parsed = parseTextToPortion(nextDesc, activeStudent.currentSurah || 78, activeStudent.currentAyah || 1);
+          todayStartS = parsed.fromSurah;
+          todayStartA = parsed.fromAyah;
+          todayEndS = parsed.toSurah;
+          todayEndA = parsed.toAyah;
+          planNotice = `✨ تم تحميل الورد المعتمد تلقائياً للطالب: ${nextDesc}`;
+          if (directNextAssignment.notes || directNextAssignment.focusNote) {
+            setTeacherNotes(directNextAssignment.notes || directNextAssignment.focusNote || '');
+          }
+        } else if (firstWeekItems && firstWeekItems.length > 0) {
+          const dayArabic = ARABIC_WEEKDAYS_FULL[parseIsoDateLocal(selectedDate).getDay()] || '';
+          const matchedDay = firstWeekItems.find(d => d.dayName && dayArabic && d.dayName.includes(dayArabic)) || firstWeekItems[0];
+          const firstWeekText = matchedDay.newPortion || matchedDay.newDescription || '';
+          const parsed = parseTextToPortion(firstWeekText, activeStudent.currentSurah || 78, activeStudent.currentAyah || 1);
+          todayStartS = parsed.fromSurah;
+          todayStartA = parsed.fromAyah;
+          todayEndS = parsed.toSurah;
+          todayEndA = parsed.toAyah;
+          planNotice = `✨ تم تفعيل خطة الأسبوع الأول التأسيسية للطالب (${matchedDay.dayName}): ${firstWeekText}`;
+          if (matchedDay.tathbeetNote) {
+            setDailyHomeNote(matchedDay.tathbeetNote);
+          }
         } else {
           // Precise King Fahd Medina Mushaf portion calculation
           todayStartS = activeStudent.currentSurah || 78;
@@ -1986,9 +2093,16 @@ export const EvaluationTab: React.FC<EvaluationTabProps> = ({
 
       // Keep criteriaValues clean without auto-populating hidden default criteria points
       setCriteriaValues({});
-      setTeacherNotes('أداء طيب ومتقن ما شاء الله، نسأل الله له التوفيق والرفعة.');
+      if (!activeStudent.nextDayAssignment?.notes) {
+        setTeacherNotes('أداء طيب ومتقن ما شاء الله، نسأل الله له التوفيق والرفعة.');
+      }
 
     }
+
+    const releaseTimer = setTimeout(() => {
+      isHydratingSessionRef.current = false;
+    }, 80);
+    return () => clearTimeout(releaseTimer);
   }, [activeStudentId, selectedDate, evaluations, criteria]);
 
   // Keep session listening status synced when a new wird drops or student listens in portal (when no evaluation is saved for selectedDate yet)
@@ -2276,6 +2390,10 @@ export const EvaluationTab: React.FC<EvaluationTabProps> = ({
 
       const halaqahHours = activeStudent.memorizationPlan?.dailyHoursCount || 2.0;
 
+      const studentAttendanceHistory = attendance
+        .filter(a => a.studentId === activeStudent.id)
+        .sort((a, b) => b.date.localeCompare(a.date));
+
       const payload = {
         student: activeStudent,
         todayEvaluation: {
@@ -2289,26 +2407,51 @@ export const EvaluationTab: React.FC<EvaluationTabProps> = ({
           todayReviewsSummary: todayReviews.map(r => `${r.type}: ${r.surahName} (${r.fromAyah}-${r.toAyah})`).join('، ')
         },
         ayahErrors: errorsList,
-        evaluationsHistory: studentEvaluationsHistory.slice(0, 5),
-        halaqahDailyHours: halaqahHours
+        evaluationsHistory: studentEvaluationsHistory,
+        attendanceHistory: studentAttendanceHistory,
+        halaqahDailyHours: halaqahHours,
+        isQuranicDayActive: Boolean(activeQuranicDayBanner)
       };
 
       let result: any = null;
 
-      // 1. Direct client-side execution via OmranAIService (works on Netlify without backend!)
+      // 1. Server Endpoint Primary (uses complete evaluationsHistory + attendanceHistory + Complex AI Key Pool)
       try {
-        const config = await OmranAIService.loadConfig();
-        if (config.masterApiKey || config.groupAllocations.some(g => g.isEnabled && g.apiKey)) {
-          const prompt = `أنت الموجه القرآني الذكي في منصة عمران. قم بإعداد خطة ورد الغد للطالب وفق القواعد التربوية:
-بيانات التقييم اليومي:
-- الطالب: ${activeStudent.name}
-- الورد اليومي المقرر: ${activeStudent.dailyNewTarget || 'وجه واحد'}
-- ما تم تسميعه اليوم: الجديد (${todayNewSurah}:${todayNewFromAyah}-${todayNewToAyah})، درجة التقييم: 10/10.
-- المراجعة اليومية: ${JSON.stringify(todayReviews)}
-- أخطاء الآيات المسجلة اليوم: ${JSON.stringify(errorsList)}
-- مدة الحلقة اليومية: ${halaqahHours} ساعة.
+        const res = await fetch(ApiConfig.getEndpoint('/api/gemini/generate-tomorrow-plan'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        if (res.ok) {
+          result = await res.json();
+        }
+      } catch (e) {
+        console.warn('Backend tomorrow plan call note, falling back to direct AI:', e);
+      }
 
-المطلوب: توليد خطة الغد بصيغة JSON حصراً بالمفاتيح:
+      // 2. Direct AI Fallback via OmranAIService with FULL student history
+      if (!result || !result.tomNewSurah) {
+        try {
+          const config = await OmranAIService.loadConfig();
+          if (config.masterApiKey || config.groupAllocations.some(g => g.isEnabled && g.apiKey) || (config.masterKeyPool && config.masterKeyPool.length > 0)) {
+            const historyDigest = studentEvaluationsHistory.slice(0, 30).map(ev => ({
+              date: ev.date,
+              newMem: ev.recitationDetails?.newMemorizationAchieved || '',
+              rev: ev.recitationDetails?.reviewAchieved || '',
+              didNotRecite: Boolean(ev.recitationDetails?.todayNewItem?.didNotRecite),
+              notes: ev.recitationDetails?.teacherNotes || ''
+            }));
+            const attDigest = studentAttendanceHistory.slice(0, 30).map(a => ({ date: a.date, status: a.status }));
+            const prompt = `أنت الموجه القرآني الذكي في منصة عمران. قم بدراسة تاريخ الطالب الكامل وإعداد خطة الغد وتعديل بقية الأسبوع:
+- الطالب: ${activeStudent.name} (الحفظ المتدرج اليومي: ${activeStudent.dailyNewTarget || 'نصف وجه'})
+- اليوم القرآني مفعّل؟: ${activeQuranicDayBanner ? `نعم (${activeQuranicDayBanner}) - أوقف زيادة الحفظ المعتادة إذا لزم` : 'لا'}
+- تسميع اليوم: ${todayNewDidNotRecite ? 'لم يُسمّع' : `${startTodaySurahInfo.name} (${todayNewFromAyah}-${todayNewToAyah})`}
+- مراجعة اليوم: ${JSON.stringify(todayReviews)}
+- أخطاء المصحف المسجلة: ${JSON.stringify(errorsList)}
+- سجل التقييمات الكامل (${studentEvaluationsHistory.length} جلسة): ${JSON.stringify(historyDigest)}
+- سجل الحضور والغياب (${studentAttendanceHistory.length} يوم): ${JSON.stringify(attDigest)}
+
+المطلوب إرجاع JSON حصراً بالمفاتيح:
 {
   "tomNewSurah": number,
   "tomNewFromAyah": number,
@@ -2317,49 +2460,42 @@ export const EvaluationTab: React.FC<EvaluationTabProps> = ({
   "tomReviews": [
     { "type": "مراجعة صغرى", "surahNumber": number, "fromAyah": number, "toSurahNumber": number, "toAyah": number, "reason": "سبب التعيين" }
   ],
-  "reasoning": "التوجيه والتعليل التربوي"
+  "rationale": "التوجيه والتعليل التربوي الشامل بناءً على تاريخ الطالب",
+  "weeklyAdjustmentNote": "ملاحظة تحديث بقية أيام الأسبوع"
 }`;
-          const aiRes = await OmranAIService.generateContent({
-            prompt,
-            role: 'teachers',
-            jsonMode: true,
-            temperature: 0.3
-          });
-          if (aiRes.success && aiRes.text) {
-            const parsed = JSON.parse(aiRes.text.replace(/```json\n?|\n?```/g, '').trim());
-            if (parsed && parsed.tomNewSurah) {
-              result = parsed;
+            const aiRes = await OmranAIService.generateContent({
+              prompt,
+              role: 'teachers',
+              complexId: activeComplexId,
+              jsonMode: true,
+              temperature: 0.3
+            });
+            if (aiRes.success && aiRes.text) {
+              const parsed = JSON.parse(aiRes.text.replace(/```json\n?|\n?```/g, '').trim());
+              if (parsed && parsed.tomNewSurah) {
+                result = parsed;
+              }
             }
           }
-        }
-      } catch (directErr) {
-        console.warn('Direct AI tomorrow plan note:', directErr);
-      }
-
-      // 2. Server Proxy Fallback (if server.ts is active)
-      if (!result) {
-        try {
-          const res = await fetch(ApiConfig.getEndpoint('/api/gemini/generate-tomorrow-plan'), {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload)
-          });
-          if (res.ok) {
-            result = await res.json();
-          }
-        } catch (e) {
-          console.warn('Backend tomorrow plan call note, using local engine:', e);
+        } catch (directErr) {
+          console.warn('Direct AI tomorrow plan note:', directErr);
         }
       }
 
       if (result && result.tomNewSurah) {
-        setTomNewSurah(Number(result.tomNewSurah));
-        setTomNewFromAyah(Number(result.tomNewFromAyah) || 1);
-        setTomNewToSurah(Number(result.tomNewToSurah) || Number(result.tomNewSurah));
-        setTomNewToAyah(Number(result.tomNewToAyah) || 10);
+        const nextNewS = Number(result.tomNewSurah);
+        const nextNewFrom = Number(result.tomNewFromAyah) || 1;
+        const nextNewToS = Number(result.tomNewToSurah) || nextNewS;
+        const nextNewToA = Number(result.tomNewToAyah) || 10;
 
+        setTomNewSurah(nextNewS);
+        setTomNewFromAyah(nextNewFrom);
+        setTomNewToSurah(nextNewToS);
+        setTomNewToAyah(nextNewToA);
+
+        let computedReviews = tomReviews;
         if (Array.isArray(result.tomReviews) && result.tomReviews.length > 0) {
-          setTomReviews(result.tomReviews.map((r: any, idx: number) => {
+          computedReviews = result.tomReviews.map((r: any, idx: number) => {
             const sInfo = getSurahInfo(Number(r.surahNumber) || 78);
             const toInfo = getSurahInfo(Number(r.toSurahNumber) || Number(r.surahNumber) || 78);
             return {
@@ -2372,26 +2508,64 @@ export const EvaluationTab: React.FC<EvaluationTabProps> = ({
               toSurahName: r.toSurahName || toInfo.name,
               toAyah: Number(r.toAyah) || sInfo.numberOfAyahs,
               isFullSurah: !!r.isFullSurah,
-              notes: r.note || ''
+              notes: r.note || r.reason || ''
             };
-          }));
+          });
+          setTomReviews(computedReviews);
         }
 
-        const rationale = result.rationale || 'تم وضع خطة غد لضمان التثبيت والإتقان وفق زمن وتوقيت الحلقة.';
-        setAutoFilledNotice(`✨ تم وضع خطة غد بالذكاء الاصطناعي: ${rationale}`);
+        const rationale = result.rationale || result.reasoning || 'تم وضع خطة غد وتعديل مسار الأسبوع بناءً على سجل الطالب الكامل.';
+        setAutoFilledNotice(`✨ تم وضع خطة غد وتحديث مسار الأسبوع: ${rationale}`);
         setTeacherNotes(prev => {
           const aiNote = `[خطة الغد بالذكاء الاصطناعي 🌟]: ${rationale}`;
           const cleanPrev = (prev || '').split('\n').filter(line => !line.includes('[خطة الغد بالذكاء الاصطناعي')).join('\n');
           return cleanPrev ? `${cleanPrev}\n• ${aiNote}` : `• ${aiNote}`;
         });
+
+        // Dynamically sync student's nextDayAssignment and remaining weekly plan items
+        const nextSName = getSurahInfo(nextNewS).name;
+        const nextToSName = getSurahInfo(nextNewToS).name;
+        const newPortionText = formatQuranPortion(nextSName, nextNewFrom, nextNewToA, getSurahInfo(nextNewS).numberOfAyahs, 'حفظ جديد', nextToSName, getSurahInfo(nextNewToS).numberOfAyahs);
+        const revText = computedReviews.map(r => `${r.surahName} (${r.fromAyah}-${r.toAyah})`).join(' • ') || 'مراجعة المحفوظ';
+
+        const todayDayName = ARABIC_WEEKDAYS_FULL[parseIsoDateLocal(selectedDate).getDay()] || '';
+        const updatedFirstWeekPlan = Array.isArray(activeStudent.firstWeekPlan)
+          ? activeStudent.firstWeekPlan.map((item, idx) => {
+              const matchesToday = item.dayName && todayDayName && item.dayName.includes(todayDayName);
+              if (idx === 1 || (!matchesToday && idx > 0 && idx === 1)) {
+                return {
+                  ...item,
+                  newPortion: newPortionText,
+                  reviewPortion: revText,
+                  tathbeetNote: rationale.slice(0, 120)
+                };
+              }
+              return item;
+            })
+          : activeStudent.firstWeekPlan;
+
+        const liveStd = latestStudentsMapRef.current[activeStudent.id] || activeStudent;
+        const updatedStd: Student = {
+          ...liveStd,
+          firstWeekPlan: updatedFirstWeekPlan,
+          nextDayAssignment: {
+            newMemorization: newPortionText,
+            review: revText,
+            notes: rationale,
+            updatedAt: new Date().toISOString(),
+            source: 'teacher_tomorrow_ai'
+          }
+        };
+        latestStudentsMapRef.current[activeStudent.id] = updatedStd;
+        OmranDataService.saveStudent(updatedStd).catch(() => {});
       } else {
         runLocalPedagogicalTomorrowPlan(errorsList, halaqahHours);
       }
 
       confetti({
-        particleCount: 50,
-        spread: 65,
-        origin: { y: 0.6 }
+        particleCount: 45,
+        spread: 60,
+        origin: { y: 0.65 }
       });
     } catch {
       // Gracefully silent
@@ -2507,11 +2681,16 @@ export const EvaluationTab: React.FC<EvaluationTabProps> = ({
     });
   };
 
-  // Save complete evaluation and update student's current position permanently
-  const handleSaveEvaluationRecord = async () => {
+  // Save complete evaluation (supports both silent auto-save and explicit manual save)
+  const saveEvaluationCore = async (silent: boolean = false) => {
     if (!activeStudent) return;
-    setIsSaving(true);
-    setSaveSuccessMsg('');
+    if (silent) {
+      setAutoSaveStatus('saving');
+    } else {
+      setIsSaving(true);
+      setSaveSuccessMsg('');
+    }
+    justSavedLocallyKeyRef.current = `${activeStudent.id}__${selectedDate}`;
 
     try {
       const todayStartSurahInfo = getSurahInfo(todayNewSurah);
@@ -2740,55 +2919,139 @@ export const EvaluationTab: React.FC<EvaluationTabProps> = ({
         recentlyCompletedSurahs: updatedRecentlyCompleted,
         mushafErrors: taggedUpdatedErrors,
         mushafErrorsUpdatedAt: evalSavedIso,
+        nextDayAssignment: {
+          newMemorization: tomNewFormatted,
+          review: tomRevFormatted,
+          notes: finalDailyNote,
+          updatedAt: evalSavedIso,
+          source: 'teacher_eval'
+        },
         ...(currentStudentListeningStatus.isListened ? { dailyListeningCompletedDate: selectedDate } : {})
       };
 
       // 1. Save evaluation and atomically update student's points, position, and assignments
       await onSaveEvaluation(fullEvaluation, newDailyAssignment, updatedPosition, listeningAssignmentForStudent, studentUpdates);
 
-      // 2. Dispatch background AI plan optimization event
-      try {
-        const errorsList = Object.entries(mushafAyahErrors).map(([key, count]) => {
-          const [s, a] = key.split(':').map(Number);
-          return { surahNumber: s, ayahNumber: a, errorCount: count, surahName: getSurahInfo(s).name };
-        });
-        window.dispatchEvent(
-          new CustomEvent('omran:ai-tune-plan', {
-            detail: {
-              student: activeStudent,
-              dispatchedAt: evalSavedIso,
-              todayEvaluation: fullEvaluation,
-              ayahErrors: errorsList,
-              didNotRecite: todayNewDidNotRecite,
-              newDailyAssignment,
-              updatedPosition,
-              updatedRecentlyCompletedSurahs: updatedRecentlyCompleted,
-              updatedMushafErrors: taggedUpdatedErrors,
-              errorRationale: errorAnalysis.rationale
-            }
-          })
+      // 2. Dispatch background AI plan optimization event on manual save
+      if (!silent) {
+        try {
+          const errorsList = Object.entries(mushafAyahErrors).map(([key, count]) => {
+            const [s, a] = key.split(':').map(Number);
+            return { surahNumber: s, ayahNumber: a, errorCount: count, surahName: getSurahInfo(s).name };
+          });
+          window.dispatchEvent(
+            new CustomEvent('omran:ai-tune-plan', {
+              detail: {
+                student: activeStudent,
+                dispatchedAt: evalSavedIso,
+                todayEvaluation: fullEvaluation,
+                ayahErrors: errorsList,
+                didNotRecite: todayNewDidNotRecite,
+                newDailyAssignment,
+                updatedPosition,
+                updatedRecentlyCompletedSurahs: updatedRecentlyCompleted,
+                updatedMushafErrors: taggedUpdatedErrors,
+                errorRationale: errorAnalysis.rationale
+              }
+            })
+          );
+        } catch (err) {}
+      }
+
+      if (silent) {
+        setAutoSaveStatus('saved');
+      } else {
+        setAutoSaveStatus('saved');
+        setSaveSuccessMsg(
+          todayNewDidNotRecite
+            ? `تم حفظ التقييم وتثبيت موضع الطالب عند سورة ${targetSurahName} (الآية ${targetAyah}) لعدم التسميع بنجاح!`
+            : `تم حفظ التسميع والتقييم ليوم (${selectedDate}) وتحديث موضع الطالب إلى سورة ${todayEndSurahInfo.name} (الآية ${todayNewToAyah}) بنجاح!`
         );
-      } catch (err) {}
 
-      setSaveSuccessMsg(
-        todayNewDidNotRecite
-          ? `تم حفظ التقييم وتثبيت موضع الطالب عند سورة ${targetSurahName} (الآية ${targetAyah}) لعدم التسميع بنجاح!`
-          : `تم حفظ التسميع والتقييم ليوم (${selectedDate}) وتحديث موضع الطالب إلى سورة ${todayEndSurahInfo.name} (الآية ${todayNewToAyah}) بنجاح!`
-      );
-
-      confetti({
-        particleCount: 60,
-        spread: 70,
-        origin: { y: 0.7 }
-      });
+        confetti({
+          particleCount: 60,
+          spread: 70,
+          origin: { y: 0.7 }
+        });
+      }
     } catch (e: any) {
-      const detail = e?.message || e?.code || '';
-      setSaveSuccessMsg(`حدث خطأ أثناء حفظ التقييم ${detail ? `(${detail})` : ''}`);
+      if (silent) {
+        setAutoSaveStatus('error');
+      } else {
+        const detail = e?.message || e?.code || '';
+        setSaveSuccessMsg(`حدث خطأ أثناء حفظ التقييم ${detail ? `(${detail})` : ''}`);
+      }
     } finally {
-      setIsSaving(false);
-      setTimeout(() => setSaveSuccessMsg(''), 4500);
+      if (!silent) {
+        setIsSaving(false);
+        setTimeout(() => setSaveSuccessMsg(''), 4500);
+      }
     }
   };
+
+  const handleSaveEvaluationRecord = async () => {
+    if (autoSaveTimerRef.current) {
+      clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = null;
+    }
+    hasPendingAutoSaveRef.current = false;
+    await saveEvaluationCore(false);
+  };
+
+  latestAutoSaveFnRef.current = async () => {
+    await saveEvaluationCore(true);
+  };
+
+  // Silent debounced auto-save whenever teacher edits any evaluation/assignment field at the top
+  useEffect(() => {
+    if (!activeStudent || isHydratingSessionRef.current || isSaving || isManualGeneratingPlan) {
+      return;
+    }
+    hasPendingAutoSaveRef.current = true;
+    if (autoSaveTimerRef.current) {
+      clearTimeout(autoSaveTimerRef.current);
+    }
+    autoSaveTimerRef.current = setTimeout(() => {
+      hasPendingAutoSaveRef.current = false;
+      autoSaveTimerRef.current = null;
+      latestAutoSaveFnRef.current?.().catch(() => {});
+    }, 700);
+  }, [
+    todayNewSurah,
+    todayNewFromAyah,
+    todayNewToSurah,
+    todayNewToAyah,
+    todayNewDidNotRecite,
+    todayNewDidNotReciteReason,
+    todayReviews,
+    tomNewSurah,
+    tomNewFromAyah,
+    tomNewToSurah,
+    tomNewToAyah,
+    tomReviews,
+    selectedSheikh,
+    targetRepetitions,
+    dailyHomeNote,
+    teacherNotes,
+    criteriaValues,
+    studentPointsToday,
+    sessionListeningStatus,
+    mushafAyahErrors
+  ]);
+
+  // Flush pending auto-save on unmount
+  useEffect(() => {
+    return () => {
+      if (autoSaveTimerRef.current) {
+        clearTimeout(autoSaveTimerRef.current);
+        autoSaveTimerRef.current = null;
+      }
+      if (hasPendingAutoSaveRef.current && latestAutoSaveFnRef.current) {
+        hasPendingAutoSaveRef.current = false;
+        latestAutoSaveFnRef.current().catch(() => {});
+      }
+    };
+  }, []);
 
   // Criteria Management Handlers
   const handleOpenAddCriteria = () => {
@@ -2940,11 +3203,26 @@ export const EvaluationTab: React.FC<EvaluationTabProps> = ({
             <BookOpen className="w-6 h-6" style={{ color: themeAccent }} />
           </div>
           <div>
-            <h2 className="text-xl font-black font-heading text-white flex items-center gap-2">
+            <h2 className="text-xl font-black font-heading text-white flex items-center gap-2 flex-wrap">
               <span>تسجيل التسميع وتقييم الطلاب وتحديد مقرر الغد</span>
+              {autoSaveStatus === 'saving' && (
+                <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-400/40">
+                  جارٍ الحفظ التلقائي...
+                </span>
+              )}
+              {autoSaveStatus === 'saved' && (
+                <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-400/40">
+                  تم الحفظ تلقائياً ✓
+                </span>
+              )}
+              {activeQuranicDayBanner && (
+                <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-sky-500/20 text-sky-200 border border-sky-400/40">
+                  اليوم القرآني مفعّل: {activeQuranicDayBanner}
+                </span>
+              )}
             </h2>
             <p className="text-xs text-slate-300 font-bold mt-1">
-              تسجيل التسميع الفعلي والرجوع للأيام السابقة، وضبط مقرر الغد تلقائياً بالذكاء الاصطناعي مع تحديث موضع الحفظ فوراً
+              تسجيل التسميع الفعلي مع حفظ تلقائي فوري لأي تعديل دون الحاجة للنزول لأسفل الصفحة
             </p>
           </div>
         </div>

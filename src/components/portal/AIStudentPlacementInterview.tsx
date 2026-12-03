@@ -1,62 +1,38 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import {
-  Bot,
-  User,
   Sparkles,
-  Send,
   CheckCircle2,
-  AlertCircle,
-  Clock,
-  MapPin,
-  Compass,
   BookOpen,
-  Calendar,
   Award,
+  Mic,
+  Square,
+  Volume2,
+  ShieldAlert,
+  Lock,
   ChevronLeft,
   ChevronRight,
-  TrendingUp,
-  Volume2,
-  RotateCcw,
-  Check,
-  Mic,
-  BrainCircuit,
-  MessageSquare,
-  Search,
-  Timer,
+  Loader2,
   AlertTriangle,
-  Flame,
-  CheckSquare,
-  FileText,
-  List,
-  Layers,
-  ArrowRight,
-  Plus
+  Check,
+  X,
+  Compass,
+  Clock
 } from 'lucide-react';
-import { motion, AnimatePresence } from 'motion/react';
 import {
   Student,
   Halaqah,
   QuranComplex,
-  Mosque,
   WaitingListStudent,
-  StudentMemorizationPlan,
-  StudentRegistrationApplication,
-  QuestionBankItem,
-  PlacementQuestionResult,
-  PlacementTestSummary
+  PlacementAssessmentData,
+  FirstWeekDailyPlanItem,
+  AkmalWordDiffToken
 } from '../../types';
+import { getSurahInfo } from '../../data/quranData';
+import { calculateRealisticKhatmTimeline } from '../../lib/aiPlanService';
+import { resolveLightTheme } from '../../lib/themeUtils';
+import { ApiConfig } from '../../lib/apiConfig';
 import { OmranDataService } from '../../lib/firebase';
-import { QURAN_SURAHS, getSurahInfo } from '../../data/quranData';
-import { getPageOfAyah, calculatePortionFromPace } from '../../data/quranPagesData';
-import {
-  generatePlacementDiagnosticTest,
-  evaluatePlacementDiagnostic
-} from '../../lib/quranQuestionBankEngine';
-import {
-  buildApplicationAcceptedEmail,
-  buildWaitingListEmail,
-  sendRealPortalEmail
-} from '../../lib/portalEmailService';
+import type { UnifiedPlacementExam, PlacementAkmalQuestion } from '../../server/placementEngine';
 
 interface AIStudentPlacementInterviewProps {
   studentInitialData: {
@@ -71,9 +47,11 @@ interface AIStudentPlacementInterviewProps {
     preferredHalaqahId?: string;
     trackingCode: string;
     startingYear?: string;
-    previousDirection?: 'baqarah_to_nas' | 'nas_to_baqarah';
+    previousDirection?: 'baqarah_to_nas' | 'nas_to_baqarah' | 'from_baqarah' | 'from_nas';
     weakSurahs?: number[];
     healthOrEducationalNotes?: string;
+    customQuestionResponses?: any[];
+    password?: string;
   };
   complex: QuranComplex;
   halaqahs: Halaqah[];
@@ -83,16 +61,30 @@ interface AIStudentPlacementInterviewProps {
   onCancel: () => void;
 }
 
-// 7-Stage Pipeline Definitions
-const POST_TEST_STAGES = [
-  { id: 1, title: 'تحليل دقة الحفظ القرآني والتثبيت', icon: BookOpen, desc: 'فحص صحة استحضار الآيات وترتيب السور' },
-  { id: 2, title: 'تدقيق أحكام التجويد ومخارج الحروف', icon: Flame, desc: 'معايرة أحكام النون والميم والمدود والقلقلة' },
-  { id: 3, title: 'تقييم المتشابهات اللفظية ومواضع الاستدراك', icon: BrainCircuit, desc: 'رصد مواضع الالتباس الدقيقة وفواصل الآيات' },
-  { id: 4, title: 'تحديد المستوى القرآني المعتمد وفق معايير المنصة', icon: Award, desc: 'تصنيف الطالب ضمن المستويات الستة القياسية' },
-  { id: 5, title: 'فحص الحلقات القرآنية المتاحة بالمجمع', icon: Clock, desc: 'تحديد الحلقات والمسجد الأنسب جغرافياً وتنظيمياً' },
-  { id: 6, title: 'إعداد الملف التشخيصي وتجهيز طلب القبول للمشرف', icon: TrendingUp, desc: 'حصر مؤشرات التجويد والمتشابهات وتوثيق ملف الطالب لاعتماد المشرف' },
-  { id: 7, title: 'إصدار تذكرة القبول وتأكيد إرسال الطلب', icon: CheckCircle2, desc: 'توليد كود التذكرة وإرسال ملف المقابلة إلى لوحة المشرف' }
-];
+type OnboardingStep = 'direction' | 'age' | 'tajweed' | 'analyzing';
+type ExamPhase = 'onboarding' | 'exam' | 'submitting' | 'locked' | 'done';
+
+interface AkmalEvalResponse {
+  tokens: AkmalWordDiffToken[];
+  cleanedTranscript: string;
+  wordAccuracyScore: number;
+  harakahAccuracyScore: number;
+  tajweedScore: number;
+  reachedEnd: boolean;
+  feedback: string;
+  tajweedRulesAssessed?: Array<{ rule: string; score: number; note: string }>;
+}
+
+function normalizeTailCheck(s: string): string {
+  return (s || '')
+    .replace(/[\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06ED]/g, '')
+    .replace(/[أإآٱ]/g, 'ا')
+    .replace(/ى/g, 'ي')
+    .replace(/ة/g, 'ه')
+    .replace(/[^\u0621-\u064A\s]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
 
 export const AIStudentPlacementInterview: React.FC<AIStudentPlacementInterviewProps> = ({
   studentInitialData,
@@ -103,959 +95,1238 @@ export const AIStudentPlacementInterview: React.FC<AIStudentPlacementInterviewPr
   onWaitingListAdded,
   onCancel
 }) => {
-  // Phase management
-  // 'setup' -> 'test' -> 'processing' -> 'result'
-  const [currentPhase, setCurrentPhase] = useState<'setup' | 'test' | 'processing' | 'result'>('setup');
+  const lightTheme = useMemo(() => resolveLightTheme(complex?.theme), [complex?.theme]);
 
-  // Registration profile fields
-  const [startingYear, setStartingYear] = useState<string>(studentInitialData.startingYear || '2023');
-  const [direction, setDirection] = useState<'baqarah_to_nas' | 'nas_to_baqarah'>(
-    studentInitialData.previousDirection || ((studentInitialData.memorizedJuzList?.length || 1) >= 30 ? 'baqarah_to_nas' : 'nas_to_baqarah')
+  // Step-by-step flow state
+  const [phase, setPhase] = useState<ExamPhase>('onboarding');
+  const [onboardingStep, setOnboardingStep] = useState<OnboardingStep>('direction');
+  const [direction, setDirection] = useState<'from_nas' | 'from_baqarah'>(
+    studentInitialData.previousDirection === 'from_baqarah' ||
+      studentInitialData.previousDirection === 'baqarah_to_nas'
+      ? 'from_baqarah'
+      : 'from_nas'
   );
-  const [selectedWeakSurahs, setSelectedWeakSurahs] = useState<number[]>(studentInitialData.weakSurahs || []);
-  const [healthNotes, setHealthNotes] = useState<string>(studentInitialData.healthOrEducationalNotes || '');
-  const [surahSearchTerm, setSurahSearchTerm] = useState<string>('');
-  const [isWeakSurahsModalOpen, setIsWeakSurahsModalOpen] = useState<boolean>(false);
+  const [age, setAge] = useState<number>(Math.max(4, Number(studentInitialData.age) || 12));
+  const [knowsTajweed, setKnowsTajweed] = useState<boolean>(false);
 
-  // Position reached
-  const [reachedSurah, setReachedSurah] = useState<number>(
-    (studentInitialData.memorizedJuzList?.length || 1) >= 30 ? 2 : 78
-  );
-  const [reachedAyah, setReachedAyah] = useState<number>(1);
+  // Unified Exam Data
+  const [exam, setExam] = useState<UnifiedPlacementExam | null>(null);
+  const [examStepIndex, setExamStepIndex] = useState<number>(0); // 0..(mcqs + akmal + 1 reading)
+  const [mcqAnswers, setMcqAnswers] = useState<Record<string, { selectedId: string; isCorrect: boolean }>>({});
+  const [akmalResultsMap, setAkmalResultsMap] = useState<Record<string, AkmalEvalResponse>>({});
+  const [readingResult, setReadingResult] = useState<AkmalEvalResponse | null>(null);
 
-  // Placement Test State
-  const [diagnosticQuestions, setDiagnosticQuestions] = useState<QuestionBankItem[]>([]);
-  const [currentQuestionIdx, setCurrentQuestionIdx] = useState<number>(0);
-  const [questionResults, setQuestionResults] = useState<PlacementQuestionResult[]>([]);
-  const [isLoadingQuestions, setIsLoadingQuestions] = useState<boolean>(false);
-  const [timeLeft, setTimeLeft] = useState<number>(8); // Strict 8-second timer
-  const [timerActive, setTimerActive] = useState<boolean>(false);
-  const questionStartTimeRef = useRef<number>(Date.now());
-  const timerIntervalRef = useRef<any>(null);
+  // Live Tarteel-style Voice Recorder state
+  const [isRecording, setIsRecording] = useState<boolean>(false);
+  const [isEvaluatingVoice, setIsEvaluatingVoice] = useState<boolean>(false);
+  const [liveTranscript, setLiveTranscript] = useState<string>('');
+  const [voiceStatusNote, setVoiceStatusNote] = useState<string>('');
 
-  // 7-Stage Processing State
-  const [processingStage, setProcessingStage] = useState<number>(1);
-  const [ticketCode, setTicketCode] = useState<string>('');
+  // Background submission & Anti-Cheat state
+  const [antiCheatReason, setAntiCheatReason] = useState<string>('');
+  const [submittingMessage, setSubmittingMessage] = useState<string>('جاري تحليل تلاوتك وإعداد خطة الأسبوع الأول...');
+  const [errorBanner, setErrorBanner] = useState<string | null>(null);
 
-  // Results State
-  const [testSummary, setTestSummary] = useState<PlacementTestSummary | null>(null);
-  const [matchedHalaqah, setMatchedHalaqah] = useState<Halaqah | null>(null);
-  const [matchedMosque, setMatchedMosque] = useState<Mosque | null>(null);
-  const [isWaitingList, setIsWaitingList] = useState<boolean>(false);
-  const [waitingEntry, setWaitingEntry] = useState<WaitingListStudent | null>(null);
-  const [generatedPlan, setGeneratedPlan] = useState<StudentMemorizationPlan | null>(null);
-  const [createdStudent, setCreatedStudent] = useState<Student | null>(null);
-  const [conversationTranscript, setConversationTranscript] = useState<Array<{ sender: string; text: string; timestamp: string }>>([]);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
+  const recognitionRef = useRef<any>(null);
+  const liveTranscriptRef = useRef<string>('');
+  const isRecordingRef = useRef<boolean>(false);
+  const activeVoiceTargetRef = useRef<{
+    id: string;
+    expectedText: string;
+    endCue?: string;
+    mode: 'akmal' | 'reading';
+  } | null>(null);
+  const micPermissionGuardUntilRef = useRef<number>(0);
+  const streamRef = useRef<MediaStream | null>(null);
 
-  const isKhatim = useMemo(() => {
-    return (studentInitialData.memorizedJuzList?.length || 0) >= 30;
-  }, [studentInitialData]);
+  const ageChoices = useMemo(() => {
+    const baseAge = Math.max(5, Number(studentInitialData.age) || 12);
+    const presets = [
+      { label: 'من ٥ إلى ٨ سنوات (براعم)', value: Math.min(8, Math.max(5, baseAge)) },
+      { label: 'من ٩ إلى ١٢ سنة (ناشئة)', value: baseAge >= 9 && baseAge <= 12 ? baseAge : 11 },
+      { label: 'من ١٣ إلى ١٧ سنة (فتيان)', value: baseAge >= 13 && baseAge <= 17 ? baseAge : 15 },
+      { label: '١٨ سنة فأكثر (شباب وكبار)', value: baseAge >= 18 ? baseAge : 20 }
+    ];
+    return presets;
+  }, [studentInitialData.age]);
 
-  // Idempotent ticket generator (OMR-XXXXXX)
-  const generateIdempotentTicket = (): string => {
-    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-    let code = '';
-    for (let i = 0; i < 6; i++) {
-      code += chars.charAt(Math.floor(Math.random() * chars.length));
-    }
-    return `OMR-${code}`;
-  };
+  // Strict Anti-Cheat Monitor during Exam Phase
+  useEffect(() => {
+    if (phase !== 'exam') return;
 
-  // Helper for Year options: last 15 years + "لا أتذكر"
-  const yearOptions = useMemo(() => {
-    const currentG = new Date().getFullYear();
-    const list: Array<{ label: string; value: string }> = [];
-    for (let y = currentG; y >= currentG - 15; y--) {
-      list.push({ label: `عام ${y}م`, value: String(y) });
-    }
-    list.push({ label: 'لا أتذكر عام البدء تحديداً', value: 'unknown' });
-    return list;
+    const triggerLock = (reason: string) => {
+      if (Date.now() < micPermissionGuardUntilRef.current) return;
+      stopVoiceCaptureOnly();
+      setAntiCheatReason(reason);
+      setPhase('locked');
+    };
+
+    const handleVisibility = () => {
+      if (document.hidden) {
+        triggerLock('تم رصد الخروج من تبويب الاختبار أو فتح صفحة أخرى.');
+      }
+    };
+
+    const handleBlur = () => {
+      // Short delay so clicking internal browser controls doesn't clash when returning focus within 250ms,
+      // but opening browser search/URL bar or another window triggers immediately
+      setTimeout(() => {
+        if (!document.hasFocus() && Date.now() >= micPermissionGuardUntilRef.current && phase === 'exam') {
+          triggerLock('تم رصد مغادرة نافذة الاختبار أو الضغط في شريط البحث/العنوان.');
+        }
+      }, 250);
+    };
+
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('blur', handleBlur);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('blur', handleBlur);
+    };
+  }, [phase]);
+
+  // Cleanup microphone streams on unmount
+  useEffect(() => {
+    return () => {
+      stopVoiceCaptureOnly();
+    };
   }, []);
 
-  // Filtered 114 Surahs for Weak Surahs Selector
-  const filteredSurahs = useMemo(() => {
-    const clean = surahSearchTerm.trim().toLowerCase();
-    if (!clean) return QURAN_SURAHS;
-    return QURAN_SURAHS.filter(s =>
-      s.name.includes(clean) ||
-      s.number.toString() === clean ||
-      s.englishName.toLowerCase().includes(clean)
-    );
-  }, [surahSearchTerm]);
-
-  // Start Diagnostic Test
-  const handleLaunchTest = async () => {
-    setIsLoadingQuestions(true);
+  const stopVoiceCaptureOnly = () => {
+    isRecordingRef.current = false;
+    setIsRecording(false);
     try {
-      const questions = await generatePlacementDiagnosticTest({
-        isKhatim,
-        startingDirection: direction,
-        weakSurahs: selectedWeakSurahs,
-        questionCount: 10
-      });
-
-      setDiagnosticQuestions(questions);
-      setCurrentQuestionIdx(0);
-      setQuestionResults([]);
-      setCurrentPhase('test');
-      setIsLoadingQuestions(false);
-
-      // Start 8-second timer for question 1
-      startTimerForQuestion();
-    } catch {
-      setIsLoadingQuestions(false);
-    }
-  };
-
-  // Timer Controller
-  const startTimerForQuestion = () => {
-    if (timerIntervalRef.current) {
-      clearInterval(timerIntervalRef.current);
-    }
-    setTimeLeft(8);
-    setTimerActive(true);
-    questionStartTimeRef.current = Date.now();
-
-    timerIntervalRef.current = setInterval(() => {
-      setTimeLeft(prev => {
-        if (prev <= 1) {
-          clearInterval(timerIntervalRef.current);
-          handleTimeoutExpired();
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
-  };
-
-  // Handle Question Timeout (Strict 8 seconds expired)
-  const handleTimeoutExpired = () => {
-    setTimerActive(false);
-    const q = diagnosticQuestions[currentQuestionIdx];
-    if (!q) return;
-
-    const timeoutResult: PlacementQuestionResult = {
-      questionId: q.questionId,
-      skill: q.skill,
-      difficulty: q.difficulty,
-      questionText: q.questionText,
-      optionsOrder: (q.options || []).map(opt => typeof opt === 'string' ? opt : (opt as any).text),
-      selectedOption: 'لم يجب ضمن الوقت',
-      correctAnswer: q.correctAnswer,
-      isCorrect: false,
-      timeTakenSeconds: 8.0,
-      isTimedOut: true,
-      explanation: q.explanation
-    };
-
-    recordAndProceed(timeoutResult);
-  };
-
-  // Handle Option Click
-  const handleAnswerOption = (selectedOpt: string) => {
-    if (timerIntervalRef.current) {
-      clearInterval(timerIntervalRef.current);
-    }
-    setTimerActive(false);
-
-    const q = diagnosticQuestions[currentQuestionIdx];
-    if (!q) return;
-
-    const timeSpent = Math.min(8.0, parseFloat(((Date.now() - questionStartTimeRef.current) / 1000).toFixed(1)));
-    const isCorrect = selectedOpt.trim() === q.correctAnswer.trim();
-
-    const res: PlacementQuestionResult = {
-      questionId: q.questionId,
-      skill: q.skill,
-      difficulty: q.difficulty,
-      questionText: q.questionText,
-      optionsOrder: (q.options || []).map(opt => typeof opt === 'string' ? opt : (opt as any).text),
-      selectedOption: selectedOpt,
-      correctAnswer: q.correctAnswer,
-      isCorrect,
-      timeTakenSeconds: timeSpent,
-      isTimedOut: false,
-      explanation: q.explanation
-    };
-
-    recordAndProceed(res);
-  };
-
-  // Proceed to next question or 7-stage processing
-  const recordAndProceed = (res: PlacementQuestionResult) => {
-    const updated = [...questionResults, res];
-    setQuestionResults(updated);
-
-    if (currentQuestionIdx + 1 < diagnosticQuestions.length) {
-      setCurrentQuestionIdx(prev => prev + 1);
-      setTimeout(() => {
-        startTimerForQuestion();
-      }, 300);
-    } else {
-      // Completed all 10 questions!
-      finishPlacementTest(updated);
-    }
-  };
-
-  // Finish test & execute 7-stage post-test pipeline
-  const finishPlacementTest = async (allResults: PlacementQuestionResult[]) => {
-    setCurrentPhase('processing');
-    setProcessingStage(1);
-
-    // 1. Evaluate Multi-Dimensional Score
-    const summary = evaluatePlacementDiagnostic({
-      answers: allResults,
-      isKhatim,
-      studentInfo: {
-        weakSurahs: selectedWeakSurahs,
-        startingYear,
-        previousDirection: direction,
-        healthOrEducationalNotes: healthNotes
+      recognitionRef.current?.stop();
+    } catch {}
+    recognitionRef.current = null;
+    try {
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+        mediaRecorderRef.current.stop();
       }
-    });
-    setTestSummary(summary);
+    } catch {}
+    try {
+      streamRef.current?.getTracks().forEach(t => t.stop());
+    } catch {}
+    streamRef.current = null;
+  };
 
-    // 2. Generate Unique Idempotent Ticket
-    const generatedTicket = generateIdempotentTicket();
-    setTicketCode(generatedTicket);
+  // Build unified linear question list from generated exam
+  const examItems = useMemo(() => {
+    if (!exam) return [];
+    const items: Array<
+      | { kind: 'mcq'; data: UnifiedPlacementExam['tajweedMcqs'][number] }
+      | { kind: 'akmal'; data: PlacementAkmalQuestion }
+      | { kind: 'reading'; data: UnifiedPlacementExam['readingPassage'] }
+    > = [];
 
-    // 3. Run 7 animated stages sequentially with smooth pacing
-    for (let st = 1; st <= 7; st++) {
-      setProcessingStage(st);
-      await new Promise(res => setTimeout(res, 500));
+    const mcqs = [...(exam.tajweedMcqs || []), ...(exam.memorizationMcqs || [])];
+    const akmals = [...(exam.akmalQuestions || [])];
+
+    // Interleave smoothly: MCQs then Akmal (representing 50% of questions) then Final Visible Reading Passage
+    mcqs.forEach(q => items.push({ kind: 'mcq', data: q }));
+    akmals.forEach(q => items.push({ kind: 'akmal', data: q }));
+    if (exam.readingPassage) {
+      items.push({ kind: 'reading', data: exam.readingPassage });
     }
+    return items;
+  }, [exam]);
 
-    // 4. Candidate halaqah recommendation: prioritize preferred halaqah if chosen, or match within complex
-    const candidateHalaqahs = halaqahs.filter(h => !h.complexId || h.complexId === complex.id);
-    let candidateHalaqah: Halaqah | null = null;
-    if (studentInitialData.preferredHalaqahId) {
-      candidateHalaqah = candidateHalaqahs.find(h => h.id === studentInitialData.preferredHalaqahId) || null;
+  const currentExamItem = examItems[examStepIndex] || null;
+
+  const handleCompleteOnboardingAndGenerateExam = async (selectedKnowsTajweed: boolean) => {
+    setKnowsTajweed(selectedKnowsTajweed);
+    setOnboardingStep('analyzing');
+    setErrorBanner(null);
+
+    try {
+      const res = await fetch(ApiConfig.getEndpoint('/api/placement/generate-exam'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          complexId: complex?.id,
+          studentInitialData,
+          direction,
+          age,
+          knowsTajweed: selectedKnowsTajweed
+        })
+      });
+      const data = await res.json();
+      if (!res.ok || !data?.exam) {
+        throw new Error(data?.error || 'تعذر تجهيز اختبار تحديد المستوى');
+      }
+      setExam(data.exam);
+      setExamStepIndex(0);
+      setPhase('exam');
+    } catch (err: any) {
+      setErrorBanner(err?.message || 'حدث خطأ أثناء تحليل البيانات وتوليد الاختبار');
+      setOnboardingStep('tajweed');
     }
-    if (!candidateHalaqah) {
-      candidateHalaqah = candidateHalaqahs[0] || null;
-    }
+  };
 
-    const matchedM = complex.mosques?.find(m => m.id === candidateHalaqah?.mosqueId) || null;
-    setMatchedHalaqah(candidateHalaqah);
-    setMatchedMosque(matchedM);
+  const evaluateCapturedVoice = async (
+    target: { id: string; expectedText: string; endCue?: string; mode: 'akmal' | 'reading' },
+    audioBlob: Blob | null,
+    transcriptText: string
+  ) => {
+    setIsEvaluatingVoice(true);
+    setVoiceStatusNote('جاري فحص الكلمات والحركات وأحكام التجويد...');
+    try {
+      let audioBase64: string | undefined;
+      let mimeType: string | undefined;
 
-    // 5. Create transcript
-    const transcript = allResults.map((r, i) => ({
-      sender: 'نظام الفحص القرآني التكيفي',
-      text: `السؤال (${i + 1}): ${r.questionText} | إجابة الطالب: ${r.selectedOption} | النتيجة: ${r.isCorrect ? 'صحيحة' : 'خاطئة'} (${r.timeTakenSeconds} ثانية)${r.isTimedOut ? ' [انتهت المهلة]' : ''}`,
-      timestamp: new Date().toLocaleTimeString('ar-SA', { hour: '2-digit', minute: '2-digit' })
-    }));
-    setConversationTranscript(transcript);
+      if (audioBlob && audioBlob.size > 400) {
+        mimeType = audioBlob.type || 'audio/webm';
+        audioBase64 = await new Promise<string>((resolve) => {
+          const reader = new FileReader();
+          reader.onloadend = () => {
+            const raw = String(reader.result || '');
+            const b64 = raw.includes(',') ? raw.split(',')[1] : raw;
+            resolve(b64);
+          };
+          reader.onerror = () => resolve('');
+          reader.readAsDataURL(audioBlob);
+        });
+      }
 
-    // 6. Check if candidate halaqah is full ("لو فل يحطه في طابور الانتظار")
-    const enrolledStudentsInHalaqah = candidateHalaqah
-      ? existingStudents.filter(s => s.halaqahId === candidateHalaqah.id)
-      : [];
-    const halaqahCapacity = candidateHalaqah?.capacity || 15;
-    const isFull = candidateHalaqah ? enrolledStudentsInHalaqah.length >= halaqahCapacity : false;
+      const res = await fetch(ApiConfig.getEndpoint('/api/placement/evaluate-recitation'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          complexId: complex?.id,
+          expectedText: target.expectedText,
+          transcript: transcriptText,
+          audioBase64: audioBase64 || undefined,
+          mimeType,
+          endCue: target.endCue,
+          mode: target.mode
+        })
+      });
+      const data = await res.json();
+      if (!res.ok || !data?.success) {
+        throw new Error(data?.error || 'تعذر تقييم التلاوة');
+      }
 
-    if (isFull && candidateHalaqah) {
-      setIsWaitingList(true);
-      const existingWait = complex.waitingList || [];
-      const queueNumber = existingWait.length + 1;
-      const waitingObj: WaitingListStudent = {
-        id: `wait_${Date.now()}_${Math.floor(Math.random() * 9000 + 1000)}`,
-        applicationTrackingCode: generatedTicket,
-        studentName: studentInitialData.studentName,
-        age: studentInitialData.age,
-        phone: studentInitialData.phone,
-        parentName: studentInitialData.parentName,
-        parentPhone: studentInitialData.parentPhone,
-        memorizedJuz: studentInitialData.memorizedJuzList?.length || 1,
-        consolidatedJuz: Math.round(((studentInitialData.memorizedJuzList?.length || 1) * (summary.memorizationScore || 80)) / 100),
-        tajweedLevel: summary.classifiedLevel || 'متوسط',
-        hasIjazah: isKhatim,
-        queueNumber: queueNumber,
-        complexId: complex.id,
-        complexName: complex.name,
-        mosqueId: matchedM?.id,
-        mosqueName: matchedM?.name,
-        targetHalaqahId: candidateHalaqah.id,
-        targetHalaqahName: candidateHalaqah.name,
-        notes: `تم الإدراج تلقائياً في طابور الانتظار لاكتمال الطاقة الاستيعابية للحلقة المرشحة (${candidateHalaqah.name}) [${enrolledStudentsInHalaqah.length}/${halaqahCapacity} طالب] بالدور رقم #${queueNumber}.`,
-        status: 'waiting',
-        addedAt: new Date().toISOString()
+      const evalResult: AkmalEvalResponse = {
+        tokens: data.tokens || [],
+        cleanedTranscript: data.cleanedTranscript || transcriptText,
+        wordAccuracyScore: Number(data.wordAccuracyScore || 0),
+        harakahAccuracyScore: Number(data.harakahAccuracyScore || 0),
+        tajweedScore: Number(data.tajweedScore || 0),
+        reachedEnd: Boolean(data.reachedEnd),
+        feedback: data.feedback || '',
+        tajweedRulesAssessed: data.tajweedRulesAssessed || []
       };
-      setWaitingEntry(waitingObj);
-      setCreatedStudent(null);
-    } else {
-      setIsWaitingList(false);
-      setWaitingEntry(null);
-      const newStdId = `std_${Date.now()}_${Math.floor(Math.random() * 9000 + 1000)}`;
-      const studentObj: Student = {
-        id: newStdId,
+
+      if (target.mode === 'akmal') {
+        setAkmalResultsMap(prev => ({ ...prev, [target.id]: evalResult }));
+      } else {
+        setReadingResult(evalResult);
+      }
+      setVoiceStatusNote(
+        evalResult.reachedEnd
+          ? 'تم بلوغ الآية المطلوبة وإيقاف التسجيل تلقائياً ✓'
+          : 'تم تحليل التلاوة ورصد الحركات والأحكام ✓'
+      );
+    } catch (err: any) {
+      setErrorBanner(err?.message || 'تعذر تحليل الصوت، يمكنك المحاولة مجدداً');
+    } finally {
+      setIsEvaluatingVoice(false);
+    }
+  };
+
+  const handleStopRecordingAndEvaluate = () => {
+    const target = activeVoiceTargetRef.current;
+    const finalTranscript = liveTranscriptRef.current;
+    isRecordingRef.current = false;
+    setIsRecording(false);
+
+    try {
+      recognitionRef.current?.stop();
+    } catch {}
+    recognitionRef.current = null;
+
+    const recorder = mediaRecorderRef.current;
+    if (recorder && recorder.state !== 'inactive') {
+      recorder.onstop = () => {
+        const chunks = [...audioChunksRef.current];
+        audioChunksRef.current = [];
+        try {
+          streamRef.current?.getTracks().forEach(t => t.stop());
+        } catch {}
+        streamRef.current = null;
+        const blob = chunks.length > 0 ? new Blob(chunks, { type: recorder.mimeType || 'audio/webm' }) : null;
+        if (target) {
+          evaluateCapturedVoice(target, blob, finalTranscript);
+        }
+      };
+      try {
+        recorder.stop();
+      } catch {
+        if (target) evaluateCapturedVoice(target, null, finalTranscript);
+      }
+    } else if (target) {
+      try {
+        streamRef.current?.getTracks().forEach(t => t.stop());
+      } catch {}
+      streamRef.current = null;
+      evaluateCapturedVoice(target, null, finalTranscript);
+    }
+  };
+
+  const handleStartVoiceCapture = async (target: {
+    id: string;
+    expectedText: string;
+    endCue?: string;
+    mode: 'akmal' | 'reading';
+  }) => {
+    setErrorBanner(null);
+    setLiveTranscript('');
+    liveTranscriptRef.current = '';
+    setVoiceStatusNote('ابدأ التلاوة الآن... يمكنك قول الاستعاذة والبسملة أو التوقف للتنفس.');
+    activeVoiceTargetRef.current = target;
+    // Protect anti-cheat while native browser microphone prompt may take focus
+    micPermissionGuardUntilRef.current = Date.now() + 5000;
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      streamRef.current = stream;
+      audioChunksRef.current = [];
+      const recorder = new MediaRecorder(stream);
+      mediaRecorderRef.current = recorder;
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) audioChunksRef.current.push(ev.data);
+      };
+      recorder.start(250);
+      isRecordingRef.current = true;
+      setIsRecording(true);
+    } catch {
+      // Microphone hardware might not be available; allow clean live speech/transcript fallback
+      isRecordingRef.current = true;
+      setIsRecording(true);
+      setVoiceStatusNote('لم يتم رصد ميكروفون فعلي، يمكنك التلاوة عبر التعرف الصوتي أو التحقق المباشر.');
+    }
+
+    // Start Web Speech API Arabic listener to auto-stop precisely when reaching endCue!
+    try {
+      const SpeechRec = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+      if (SpeechRec) {
+        const rec = new SpeechRec();
+        rec.lang = 'ar-SA';
+        rec.continuous = true;
+        rec.interimResults = true;
+        rec.onresult = (event: any) => {
+          let full = '';
+          for (let i = 0; i < event.results.length; i++) {
+            full += ' ' + (event.results[i][0]?.transcript || '');
+          }
+          const clean = full.trim();
+          liveTranscriptRef.current = clean;
+          setLiveTranscript(clean);
+
+          // Check if student reached target ending ayah cue -> AUTO STOP like Tarteel!
+          if (target.endCue && isRecordingRef.current) {
+            const normSpoken = normalizeTailCheck(clean);
+            const normEnd = normalizeTailCheck(target.endCue);
+            const endWords = normEnd.split(/\s+/).filter(w => w.length >= 2);
+            const lastWords = endWords.slice(-2);
+            if (
+              (normEnd.length >= 4 && normSpoken.includes(normEnd)) ||
+              (lastWords.length >= 2 && lastWords.every(w => normSpoken.includes(w)) && normSpoken.split(/\s+/).length >= 4)
+            ) {
+              setVoiceStatusNote('أحسنت! وصلت لنهاية المقطع المطلوب، تم الإيقاف التلقائي...');
+              setTimeout(() => {
+                if (isRecordingRef.current) handleStopRecordingAndEvaluate();
+              }, 350);
+            }
+          }
+        };
+        rec.onerror = () => {};
+        rec.start();
+        recognitionRef.current = rec;
+      }
+    } catch {}
+  };
+
+  const handleFinishAndSubmitExam = async () => {
+    stopVoiceCaptureOnly();
+    setPhase('submitting');
+    setSubmittingMessage('لا تغادر الصفحة — جاري تصحيح التلاوة والأحكام وإعداد خطة الأسبوع الأول...');
+    setErrorBanner(null);
+
+    try {
+      const tajweedMcqs = exam?.tajweedMcqs || [];
+      const memMcqs = exam?.memorizationMcqs || [];
+
+      const tajweedCorrect = tajweedMcqs.filter(q => mcqAnswers[q.id]?.isCorrect).length;
+      const memCorrect = memMcqs.filter(q => mcqAnswers[q.id]?.isCorrect).length;
+      const tajweedScore = tajweedMcqs.length > 0 ? Math.round((tajweedCorrect / tajweedMcqs.length) * 100) : 75;
+      const memorizationScore = memMcqs.length > 0 ? Math.round((memCorrect / memMcqs.length) * 100) : 80;
+
+      const akmalResultsPayload = (exam?.akmalQuestions || []).map(q => {
+        const res = akmalResultsMap[q.id];
+        return {
+          questionId: q.id,
+          surahNumber: q.surahNumber,
+          surahName: q.surahName,
+          startAyah: q.startAyah,
+          endAyah: q.endAyah,
+          startCue: q.startCue,
+          endCue: q.endCue,
+          transcript: res?.cleanedTranscript || '',
+          wordAccuracyScore: res?.wordAccuracyScore ?? 70,
+          tajweedScore: res?.tajweedScore ?? 75,
+          reachedEnd: res?.reachedEnd ?? false,
+          feedback: res?.feedback || 'تم التقييم',
+          tokens: res?.tokens || []
+        };
+      });
+
+      const readingPayload = exam?.readingPassage
+        ? {
+            surahName: exam.readingPassage.surahName,
+            ayahRange: `${exam.readingPassage.startAyah} - ${exam.readingPassage.endAyah}`,
+            transcript: readingResult?.cleanedTranscript || '',
+            wordAccuracyScore: readingResult?.wordAccuracyScore ?? 80,
+            tajweedScore: readingResult?.tajweedScore ?? 80,
+            feedback: readingResult?.feedback || 'قراءة واضحة ومنضبطة',
+            tokens: readingResult?.tokens || []
+          }
+        : undefined;
+
+      const submitRes = await fetch(ApiConfig.getEndpoint('/api/placement/submit-and-analyze'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          complexId: complex?.id,
+          studentInitialData,
+          direction,
+          age,
+          knowsTajweed,
+          tajweedScore,
+          memorizationScore,
+          akmalResults: akmalResultsPayload,
+          readingPassageResult: readingPayload,
+          halaqahs
+        })
+      });
+      const submitData = await submitRes.json();
+      const jobId = submitData?.jobId;
+
+      // Poll resilient background job cleanly (max ~15 seconds)
+      let finishedJob: any = null;
+      if (jobId) {
+        for (let attempt = 0; attempt < 20; attempt++) {
+          await new Promise(r => setTimeout(r, 750));
+          try {
+            const jobRes = await fetch(ApiConfig.getEndpoint(`/api/placement/job/${jobId}`));
+            const jData = await jobRes.json();
+            if (jData?.job?.status === 'completed') {
+              finishedJob = jData.job;
+              break;
+            }
+            if (jData?.job?.status === 'failed') break;
+          } catch {}
+        }
+      }
+
+      const assessment: PlacementAssessmentData | undefined = finishedJob?.assessment;
+      const firstWeekPlan: FirstWeekDailyPlanItem[] | undefined = finishedJob?.firstWeekPlan;
+      const recHalaqahId = finishedJob?.recommendedHalaqahId || studentInitialData.preferredHalaqahId || halaqahs[0]?.id || '';
+      const matchedHalaqah = halaqahs.find(h => h.id === recHalaqahId) || halaqahs[0];
+
+      const memJuzCount = studentInitialData.memorizedJuzList?.length || 1;
+      const isKhatim = memJuzCount >= 30;
+      const startSurah = isKhatim || direction === 'from_baqarah' ? 2 : 78;
+      const startSurahInfo = getSurahInfo(startSurah);
+
+      // Capacity check for Waiting List vs Direct Placement
+      const enrolledInTarget = matchedHalaqah
+        ? existingStudents.filter(s => s.halaqahId === matchedHalaqah.id).length
+        : 0;
+      const maxCap = Number(matchedHalaqah?.capacity) || 0;
+
+      if (matchedHalaqah && maxCap > 0 && enrolledInTarget >= maxCap) {
+        const waitEntry: WaitingListStudent = {
+          id: `wait_${Date.now()}_${Math.floor(Math.random() * 9000 + 1000)}`,
+          applicationTrackingCode: studentInitialData.trackingCode,
+          studentName: studentInitialData.studentName,
+          age,
+          phone: studentInitialData.phone,
+          parentName: studentInitialData.parentName,
+          parentPhone: studentInitialData.parentPhone,
+          memorizedJuz: memJuzCount,
+          consolidatedJuz: Math.max(1, Math.round(memJuzCount * 0.7)),
+          tajweedLevel: assessment?.tajweedLevel || 'متوسط',
+          hasIjazah: false,
+          queueNumber: (complex.waitingList?.length || 0) + 1,
+          complexId: complex.id,
+          complexName: complex.name,
+          targetHalaqahId: matchedHalaqah.id,
+          targetHalaqahName: matchedHalaqah.name,
+          notes: assessment?.diagnosticReport || 'بانتظار شاغر في الحلقة المناسبة',
+          status: 'waiting',
+          addedAt: new Date().toISOString()
+        };
+        setPhase('done');
+        onWaitingListAdded(waitEntry);
+        return;
+      }
+
+      const timeline = calculateRealisticKhatmTimeline({
+        memorizedJuz: memJuzCount,
+        consolidatedJuz: Math.max(0, memJuzCount - 1),
+        dailyNewPages: isKhatim ? 0.5 : 1,
+        dailyReviewPages: isKhatim ? 20 : 5,
+        weeklyDaysCount: complex?.planScheduleConfig?.selectedDays?.length || 5,
+        dailyHoursCount: 2
+      });
+
+      const day1 = firstWeekPlan?.[0];
+      const newStudent: Student = {
+        id: `stu_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
         name: studentInitialData.studentName,
-        password: '123',
+        password: studentInitialData.password || '123',
         phone: studentInitialData.phone,
-        age: studentInitialData.age,
+        age,
         parentName: studentInitialData.parentName,
         parentPhones: [studentInitialData.parentPhone],
         parentPhone: studentInitialData.parentPhone,
-        googleEmail: studentInitialData.email || null,
-        currentSurah: reachedSurah,
-        currentSurahName: getSurahInfo(reachedSurah).name,
-        currentAyah: reachedAyah,
-        startSurahReached: reachedSurah,
-        startAyahReached: reachedAyah,
-        reviewStartDirection: direction === 'baqarah_to_nas' ? 'from_baqarah' : 'from_nas',
-        isFirstSession: true,
-        dailyNewTarget: 'وجه يومياً',
-        dailyReviewTarget: '3 أوجه يومياً',
-        level: summary.classifiedLevel as any,
+        email: studentInitialData.email,
+        currentSurah: day1?.newSurahNumber || startSurah,
+        currentSurahName: day1?.newSurahName || startSurahInfo.name,
+        currentAyah: day1?.newFromAyah || 1,
+        dailyNewTarget: isKhatim ? 'نصف وجه' : 'وجه واحد',
+        dailyReviewTarget: isKhatim ? '٢٠ وجهاً' : '٥ أوجه',
+        dailyNewPages: isKhatim ? 0.5 : 1,
+        dailyReviewPages: isKhatim ? 20 : 5,
+        level: (assessment?.overallScore || 75) >= 85 ? 'قوي' : (assessment?.overallScore || 75) >= 65 ? 'متوسط' : 'ضعيف',
+        memorizedJuzList: studentInitialData.memorizedJuzList || [],
+        reviewStartDirection: isKhatim ? 'from_baqarah' : direction,
         complexId: complex.id,
         complexName: complex.name,
-        halaqahId: candidateHalaqah?.id || '',
-        halaqahName: candidateHalaqah?.name || 'الحلقة القرآنية',
-        assignedMosqueId: matchedM?.id,
-        assignedMosqueName: matchedM?.name,
-        weakSurahs: selectedWeakSurahs,
-        notes: healthNotes ? `ملاحظات: ${healthNotes}` : 'تم إتمام الفحص بنجاح وبانتظار اعتماد المشرف',
+        halaqahId: matchedHalaqah?.id || '',
+        halaqahName: matchedHalaqah?.name || '',
+        recommendedHalaqahId: matchedHalaqah?.id || '',
+        recommendedHalaqahName: matchedHalaqah?.name || '',
+        firstWeekPlan,
+        placementAssessment: assessment,
+        isNewPlacementStudent: true,
+        placementCompletedAt: new Date().toISOString(),
+        nextDayAssignment: day1
+          ? {
+              newSurah: day1.newSurahName,
+              newSurahNumber: day1.newSurahNumber,
+              newFromAyah: day1.newFromAyah,
+              newToAyah: day1.newToAyah,
+              newDescription: day1.newDescription,
+              reviewDescription: day1.reviewDescription,
+              reviewSurahs: day1.reviewFocusSurahs,
+              focusNote: day1.tathbeetNote,
+              generatedBy: 'placement_ai',
+              updatedAt: new Date().toISOString()
+            }
+          : undefined,
+        memorizationPlan: {
+          memorizedJuzCount: memJuzCount,
+          consolidatedJuzCount: Math.max(0, memJuzCount - 1),
+          targetJuz: 30,
+          reviewStartDirection: isKhatim ? 'from_baqarah' : direction,
+          dailyNewPages: isKhatim ? 0.5 : 1,
+          dailyReviewPages: isKhatim ? 20 : 5,
+          weeklyDaysCount: complex?.planScheduleConfig?.selectedDays?.length || 5,
+          dailyHoursCount: 2,
+          targetCompletionDate: timeline.targetCompletionDate,
+          estimatedDaysRemaining: timeline.estimatedDaysRemaining,
+          progressPercentage: timeline.progressPercentage,
+          status: 'on_track',
+          tathbeetStopsCount: timeline.tathbeetStopsCount,
+          aiNotes: assessment?.diagnosticReport || '',
+          lastUpdated: new Date().toISOString()
+        },
+        points: 0,
+        totalPoints: 0,
         createdAt: new Date().toISOString()
       };
-      setCreatedStudent(studentObj);
-    }
 
-    setCurrentPhase('result');
+      setPhase('done');
+      onPlacementSuccess(newStudent);
+    } catch (err: any) {
+      setErrorBanner(err?.message || 'حدث خطأ أثناء إرسال الاختبار');
+      setPhase('exam');
+    }
   };
 
-  // Toggle Weak Surah selection
-  const toggleWeakSurah = (surahNum: number) => {
-    setSelectedWeakSurahs(prev =>
-      prev.includes(surahNum) ? prev.filter(n => n !== surahNum) : [...prev, surahNum]
+  // Render tokenized Akmal / Reading word feedback:
+  // Yellow for harakah errors, Red for word errors or missed words
+  const renderEvaluatedTokens = (tokens: AkmalWordDiffToken[]) => {
+    if (!tokens || tokens.length === 0) return null;
+    return (
+      <div className="flex flex-wrap gap-1.5 leading-loose p-3.5 rounded-2xl border text-base sm:text-lg font-quran" style={{ backgroundColor: lightTheme.secondary, borderColor: lightTheme.border }}>
+        {tokens.map((tok, i) => {
+          const isHarakahErr = tok.status === 'harakah_error';
+          const isWordErr = tok.status === 'word_error' || tok.status === 'missing';
+          return (
+            <span
+              key={i}
+              title={tok.note || (isHarakahErr ? 'خطأ في الحركة' : isWordErr ? 'خطأ أو نقص في الكلمة' : 'صحيحة')}
+              className="px-2 py-0.5 rounded-lg border transition-all"
+              style={
+                isHarakahErr
+                  ? { backgroundColor: '#FEF08A', borderColor: '#EAB308', color: '#713F12', fontWeight: 700 }
+                  : isWordErr
+                  ? { backgroundColor: '#FECACA', borderColor: '#EF4444', color: '#7F1D1D', fontWeight: 800 }
+                  : { backgroundColor: lightTheme.card, borderColor: lightTheme.border, color: lightTheme.text }
+              }
+            >
+              {tok.text}
+            </span>
+          );
+        })}
+      </div>
     );
   };
 
-  // Cleanup timers on unmount
-  useEffect(() => {
-    return () => {
-      if (timerIntervalRef.current) clearInterval(timerIntervalRef.current);
-    };
-  }, []);
-
   return (
-    <div className="fixed inset-0 z-[9999] flex items-center justify-center p-3 sm:p-5 bg-black/85 backdrop-blur-md select-none" dir="rtl">
-      <div className="w-full max-w-3xl bg-[#022c22] border-2 border-amber-400/60 rounded-3xl shadow-2xl flex flex-col h-[90vh] max-h-[820px] overflow-hidden">
-        
-        {/* Header Bar */}
-        <div className="bg-gradient-to-r from-[#064e3b] via-[#022c22] to-[#064e3b] border-b border-[#065f46] px-5 py-3.5 flex items-center justify-between text-white shrink-0">
+    <div
+      className="fixed inset-0 z-[10020] bg-black/70 backdrop-blur-md flex items-center justify-center p-2.5 sm:p-5 overflow-y-auto select-none"
+      dir="rtl"
+    >
+      <div
+        className="w-full max-w-3xl rounded-3xl border-2 border-b-4 shadow-2xl overflow-hidden flex flex-col max-h-[94vh]"
+        style={{
+          backgroundColor: lightTheme.card,
+          borderColor: lightTheme.border,
+          borderBottomColor: lightTheme.cardShadow,
+          color: lightTheme.text
+        }}
+      >
+        {/* Header Bar — Strict Theme Alignment */}
+        <div
+          className="px-5 py-4 border-b flex items-center justify-between gap-3 shrink-0"
+          style={{ backgroundColor: lightTheme.secondary, borderColor: lightTheme.border }}
+        >
           <div className="flex items-center gap-3">
-            <div className="relative">
-              <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-[#fbbf24] to-amber-300 text-[#064e3b] flex items-center justify-center shadow-lg font-bold">
-                <Bot className="w-6 h-6 animate-pulse" />
-              </div>
-              <span className="absolute -bottom-1 -left-1 w-3.5 h-3.5 bg-emerald-400 border-2 border-[#022c22] rounded-full"></span>
+            <div
+              className="w-11 h-11 rounded-2xl border-2 border-b-4 flex items-center justify-center shrink-0"
+              style={{
+                backgroundColor: lightTheme.accent,
+                borderColor: lightTheme.accent,
+                borderBottomColor: lightTheme.accentShadow,
+                color: lightTheme.accentText
+              }}
+            >
+              <Sparkles className="w-5 h-5" />
             </div>
             <div>
-              <div className="flex items-center gap-2">
-                <h3 className="font-heading font-black text-sm sm:text-base text-white">
-                  محرك الفحص القرآني والتسكين
-                </h3>
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-[#fbbf24] text-[#064e3b]">
-                  {isKhatim ? 'مسار الخاتمين والإتقان' : 'مسار الحفظ والتثبيت'}
-                </span>
-              </div>
-              <p className="text-xs text-[#86efac]/80">
-                مجمع {complex.name} • الطالب: {studentInitialData.studentName} ({studentInitialData.age} سنة)
+              <h2 className="text-sm sm:text-base font-black font-heading" style={{ color: lightTheme.text }}>
+                اختبار تحديد المستوى الذكي — {complex?.name || 'المجمع القرآني'}
+              </h2>
+              <p className="text-[11px] font-bold" style={{ color: lightTheme.subtext }}>
+                الطالب: {studentInitialData.studentName} • مسار التقييم والمقابلة التفاعلية
               </p>
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={onCancel}
-            title="إلغاء الجلسة ومغادرة المقابلة"
-            className="text-xs text-amber-200/90 hover:text-white px-3 py-1.5 rounded-xl border border-amber-400/30 hover:border-amber-400/60 bg-amber-500/10 hover:bg-amber-500/20 transition-all cursor-pointer font-bold"
-          >
-            إلغاء الجلسة والخروج
-          </button>
-        </div>
-
-        {/* =========================================================================
-            PHASE 1: REGISTRATION & DIAGNOSTIC SETUP
-           ========================================================================= */}
-        {currentPhase === 'setup' && (
-          <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-5 bg-gradient-to-b from-[#022c22] via-[#01221a] to-[#022c22] text-white">
-            <div className="p-4 rounded-2xl bg-amber-500/10 border-2 border-amber-400/40 space-y-1 text-center">
-              <h4 className="font-heading font-black text-base text-amber-300 flex items-center justify-center gap-2">
-                <Sparkles className="w-5 h-5 text-amber-400" />
-                التهيئة للفحص التشخيصي المباشر
-              </h4>
-              <p className="text-xs text-slate-300 leading-relaxed">
-                حدد خلفية مسيرتك القرآنية لنصمم لك اختباراً دقيقاً من 10 أسئلة أصيلة مع مهلة 8 ثوانٍ لكل سؤال.
-              </p>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              {/* 1. Starting Year Dropdown */}
-              <div className="space-y-1.5">
-                <label className="text-xs font-black text-[#86efac] flex items-center justify-between">
-                  <span>عام بداية حفظ القرآن الكريم:</span>
-                  <span className="text-[10px] text-amber-400">قائمة معتمدة *</span>
-                </label>
-                <select
-                  value={startingYear}
-                  onChange={e => setStartingYear(e.target.value)}
-                  className="w-full bg-[#064e3b] border border-[#065f46] focus:border-[#fbbf24] text-amber-300 font-bold rounded-2xl py-3 px-3.5 text-xs outline-none cursor-pointer shadow-md"
-                >
-                  {yearOptions.map(y => (
-                    <option key={y.value} value={y.value} className="bg-[#022c22] text-white">
-                      {y.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {/* 2. Direction: Baqarah vs Nas */}
-              <div className="space-y-1.5">
-                <label className="text-xs font-black text-[#86efac] flex items-center justify-between">
-                  <span>اتجاه السير في الحفظ والمراجعة:</span>
-                  <span className="text-[10px] text-amber-400">المسار المتبع *</span>
-                </label>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setDirection('nas_to_baqarah')}
-                    className={`p-3 rounded-2xl border-2 text-xs font-black transition-all cursor-pointer ${
-                      direction === 'nas_to_baqarah'
-                        ? 'bg-amber-400 text-[#064e3b] border-amber-300 shadow-md'
-                        : 'bg-[#064e3b] text-slate-300 border-[#065f46] hover:bg-[#065f46]'
-                    }`}
-                  >
-                    من الناس إلى البقرة
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setDirection('baqarah_to_nas')}
-                    className={`p-3 rounded-2xl border-2 text-xs font-black transition-all cursor-pointer ${
-                      direction === 'baqarah_to_nas'
-                        ? 'bg-amber-400 text-[#064e3b] border-amber-300 shadow-md'
-                        : 'bg-[#064e3b] text-slate-300 border-[#065f46] hover:bg-[#065f46]'
-                    }`}
-                  >
-                    من البقرة إلى الناس
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            {/* 3. Position Reached (سورة وآية الوصول) */}
-            <div className="p-4 rounded-2xl bg-[#064e3b]/50 border border-[#065f46] space-y-3">
-              <div className="flex items-center justify-between">
-                <label className="text-xs font-black text-amber-300 flex items-center gap-1.5">
-                  <BookOpen className="w-4 h-4" />
-                  <span>الموضع الذي وصلت إليه في القرآن الكريم حالياً:</span>
-                </label>
-                <span className="text-[11px] text-[#86efac] font-bold">
-                  سورة {getSurahInfo(reachedSurah).name} (آية {reachedAyah})
-                </span>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <select
-                  value={reachedSurah}
-                  onChange={e => {
-                    const s = Number(e.target.value);
-                    setReachedSurah(s);
-                    setReachedAyah(1);
-                  }}
-                  className="w-full bg-[#022c22] border border-[#065f46] text-amber-300 font-bold rounded-xl py-2 px-3 text-xs outline-none cursor-pointer"
-                >
-                  {QURAN_SURAHS.map(s => (
-                    <option key={s.number} value={s.number} className="bg-[#022c22] text-white">
-                      {s.number}. سورة {s.name} ({s.numberOfAyahs} آية)
-                    </option>
-                  ))}
-                </select>
-
-                <div className="flex items-center gap-2">
-                  <span className="text-xs text-slate-300 font-bold shrink-0">رقم الآية:</span>
-                  <input
-                    type="number"
-                    min={1}
-                    max={getSurahInfo(reachedSurah).numberOfAyahs}
-                    value={reachedAyah}
-                    onChange={e => setReachedAyah(Math.max(1, Math.min(getSurahInfo(reachedSurah).numberOfAyahs, Number(e.target.value))))}
-                    className="flex-1 bg-[#022c22] border border-[#065f46] text-center font-bold text-amber-300 rounded-xl py-2 px-3 text-xs outline-none"
-                  />
-                </div>
-              </div>
-            </div>
-
-            {/* 4. Multi-Select Weak Surahs Picker (من الـ 114 سورة كاملة) */}
-            <div className="p-4 rounded-2xl bg-[#064e3b]/50 border border-[#065f46] space-y-3">
-              <div className="flex items-center justify-between flex-wrap gap-2">
-                <div>
-                  <label className="text-xs font-black text-amber-300 flex items-center gap-1.5">
-                    <BrainCircuit className="w-4 h-4" />
-                    <span>السور التي تستشعر فيها ضعفاً أو تفلتاً (من الـ 114 سورة):</span>
-                  </label>
-                  <p className="text-[11px] text-slate-300 font-bold">
-                    سيتم إدراج هذه السور تلقائياً في مسار المراجعة العلاجية واختبار تمكنك منها
-                  </p>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => setIsWeakSurahsModalOpen(true)}
-                  className="px-3 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-[#064e3b] font-black text-xs flex items-center gap-1 shadow-md cursor-pointer transition-all active:scale-95"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>تحديد من قائمة الـ 114 سورة ({selectedWeakSurahs.length})</span>
-                </button>
-              </div>
-
-              {/* Selected Pills */}
-              {selectedWeakSurahs.length > 0 ? (
-                <div className="flex items-center gap-1.5 flex-wrap pt-1">
-                  {selectedWeakSurahs.map(sNum => (
-                    <span
-                      key={sNum}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-amber-400/20 text-amber-300 border border-amber-400/40 text-xs font-bold"
-                    >
-                      <span>سورة {getSurahInfo(sNum).name}</span>
-                      <button
-                        type="button"
-                        onClick={() => toggleWeakSurah(sNum)}
-                        className="text-amber-400 hover:text-white cursor-pointer ml-1"
-                      >
-                        ×
-                      </button>
-                    </span>
-                  ))}
-                  <button
-                    type="button"
-                    onClick={() => setSelectedWeakSurahs([])}
-                    className="text-[11px] text-slate-400 hover:text-red-300 underline font-bold cursor-pointer mr-2"
-                  >
-                    مسح الكل
-                  </button>
-                </div>
-              ) : (
-                <p className="text-xs text-slate-400 font-bold italic">
-                  لم يتم تحديد سور ضعيفة حتى الآن (اختياري).
-                </p>
-              )}
-            </div>
-
-            {/* 5. Health or Educational Notes */}
-            <div className="space-y-1.5">
-              <label className="text-xs font-black text-[#86efac] block">
-                ملاحظات صحية أو صعوبات تعلم أو توصيات خاصة (اختياري):
-              </label>
-              <textarea
-                rows={2}
-                value={healthNotes}
-                onChange={e => setHealthNotes(e.target.value)}
-                placeholder="مثال: صعوبة في النطق، بطء في الحفظ، ظروف صحية تستدعي وقتاً إضافياً..."
-                className="w-full bg-[#064e3b] border border-[#065f46] focus:border-[#fbbf24] text-white rounded-2xl py-2 px-3 text-xs outline-none resize-none font-bold placeholder-slate-400"
-              />
-            </div>
-
-            {/* Launch Diagnostic Button */}
+          {phase === 'onboarding' && (
             <button
               type="button"
-              disabled={isLoadingQuestions}
-              onClick={handleLaunchTest}
-              className="w-full py-4 rounded-2xl bg-gradient-to-r from-amber-400 via-amber-300 to-amber-400 hover:brightness-110 text-[#064e3b] font-black text-sm shadow-xl transition-all cursor-pointer flex items-center justify-center gap-2 active:scale-95 disabled:opacity-50"
+              onClick={onCancel}
+              className="px-3 py-1.5 rounded-xl border text-xs font-black cursor-pointer"
+              style={{ backgroundColor: lightTheme.card, borderColor: lightTheme.border, color: lightTheme.subtext }}
             >
-              <Sparkles className="w-5 h-5 text-[#064e3b]" />
-              <span>
-                {isLoadingQuestions ? 'جارٍ توليد أسئلة الفحص الأصيلة...' : 'بدء الفحص التشخيصي المباشر (10 أسئلة • 8 ثوانٍ للآية) ➔'}
-              </span>
+              إلغاء
             </button>
-          </div>
-        )}
-
-        {/* =========================================================================
-            PHASE 2: 10-QUESTION LIVE DIAGNOSTIC TEST (8s Strict Countdown Timer)
-           ========================================================================= */}
-        {currentPhase === 'test' && diagnosticQuestions.length > 0 && (
-          <div className="flex-1 overflow-y-auto p-5 sm:p-7 space-y-6 bg-gradient-to-b from-[#022c22] via-[#01221a] to-[#022c22] text-white flex flex-col justify-between">
-            {/* Top Bar: Progress + 8s Circular Countdown */}
-            <div className="space-y-3">
-              <div className="flex items-center justify-between text-xs font-bold text-slate-300">
-                <span className="flex items-center gap-1.5 text-amber-300 font-black">
-                  <Award className="w-4 h-4" />
-                  السؤال {currentQuestionIdx + 1} من {diagnosticQuestions.length}
-                </span>
-
-                <span className="px-2.5 py-0.5 rounded-full bg-white/10 text-white text-[11px] font-mono">
-                  {diagnosticQuestions[currentQuestionIdx].skill === 'quran_memorization'
-                    ? '📖 حفظ واستحضار قرآني'
-                    : diagnosticQuestions[currentQuestionIdx].skill === 'mutashabihat'
-                    ? '⚡ ضبط المتشابهات اللفظية'
-                    : '💎 أحكام التجويد ومخارج الحروف'}
-                </span>
-              </div>
-
-              {/* Linear Progress Bar */}
-              <div className="w-full bg-[#064e3b] rounded-full h-2 overflow-hidden border border-[#065f46]">
-                <div
-                  className="bg-gradient-to-r from-emerald-400 to-amber-400 h-full rounded-full transition-all duration-300"
-                  style={{ width: `${((currentQuestionIdx + 1) / diagnosticQuestions.length) * 100}%` }}
-                />
-              </div>
-
-              {/* 8-Second Strict Countdown Timer Bar */}
-              <div className="p-3 rounded-2xl bg-black/40 border border-[#065f46] flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <Timer className={`w-5 h-5 ${timeLeft <= 3 ? 'text-rose-400 animate-ping' : 'text-amber-400'}`} />
-                  <span className="text-xs font-bold text-slate-200">الوقت المتبقي للإجابة:</span>
-                </div>
-
-                <div className="flex items-center gap-2">
-                  <span
-                    className={`text-lg font-black font-mono px-3 py-0.5 rounded-xl border ${
-                      timeLeft <= 3
-                        ? 'bg-rose-500/20 text-rose-300 border-rose-500 animate-pulse'
-                        : 'bg-amber-400/20 text-amber-300 border-amber-400/40'
-                    }`}
-                  >
-                    00:0{timeLeft}
-                  </span>
-                  {timeLeft <= 3 && (
-                    <span className="text-[11px] text-rose-400 font-bold hidden sm:inline">
-                      أسرع قبل انتهاء المهلة!
-                    </span>
-                  )}
-                </div>
-              </div>
+          )}
+          {phase === 'exam' && (
+            <div
+              className="px-3 py-1.5 rounded-xl border text-[11px] font-black flex items-center gap-1.5"
+              style={{ backgroundColor: '#FEF2F2', borderColor: '#FCA5A5', color: '#B91C1C' }}
+            >
+              <Lock className="w-3.5 h-3.5" />
+              <span>وضع الاختبار الآمن (ممنوع الخروج)</span>
             </div>
+          )}
+        </div>
 
-            {/* Question Card */}
-            <div className="p-6 rounded-3xl bg-[#064e3b]/70 border-2 border-[#065f46] shadow-xl space-y-4 text-center my-auto">
-              <span className="inline-block px-3 py-1 rounded-full text-[10px] font-black bg-amber-400/20 text-amber-300 border border-amber-400/40">
-                مستوى السؤال: {diagnosticQuestions[currentQuestionIdx].difficulty === 'hard' ? 'متقدم ودقيق' : 'متوسط متزن'}
-              </span>
-
-              <h3 className="font-heading font-black text-base sm:text-lg text-white leading-relaxed whitespace-pre-line">
-                {diagnosticQuestions[currentQuestionIdx].questionText}
-              </h3>
+        {/* Body */}
+        <div className="p-5 sm:p-7 overflow-y-auto flex-1 space-y-5">
+          {errorBanner && (
+            <div className="p-3.5 rounded-2xl border-2 flex items-center gap-2.5 text-xs font-bold bg-red-50 border-red-300 text-red-800">
+              <AlertTriangle className="w-4 h-4 shrink-0 text-red-600" />
+              <span>{errorBanner}</span>
             </div>
+          )}
 
-            {/* Decoupled Shuffled Options Grid */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
-              {diagnosticQuestions[currentQuestionIdx].options.map((optionText, optIdx) => (
-                <button
-                  key={optIdx}
-                  type="button"
-                  onClick={() => handleAnswerOption(optionText)}
-                  className="text-right p-4 rounded-2xl bg-[#064e3b] hover:bg-[#065f46] border-2 border-[#065f46] hover:border-amber-400 text-white text-xs sm:text-sm font-bold transition-all shadow-md cursor-pointer flex items-center justify-between gap-3 active:scale-[0.98] group"
-                >
-                  <span className="leading-relaxed group-hover:text-amber-300">{optionText}</span>
-                  <span className="w-7 h-7 rounded-xl bg-[#022c22] text-amber-400 flex items-center justify-center text-xs font-mono font-black shrink-0 border border-amber-400/30">
-                    {optIdx + 1}
-                  </span>
-                </button>
-              ))}
-            </div>
-
-            <p className="text-[11px] text-center text-slate-400 font-bold pt-2">
-              💡 الفحص يقيس الدقة وسرعة الاستحضار؛ إن انقضت الـ 8 ثوانٍ دون إجابة يتم تسجيلها آلياً وتخطي السؤال.
-            </p>
-          </div>
-        )}
-
-        {/* =========================================================================
-            PHASE 3: 7-STAGE POST-TEST THEMED PROCESSING SCREEN
-           ========================================================================= */}
-        {currentPhase === 'processing' && (
-          <div className="flex-1 overflow-y-auto p-6 sm:p-8 space-y-6 bg-gradient-to-b from-[#022c22] via-[#01221a] to-[#022c22] text-white flex flex-col justify-center items-center text-center">
-            <div className="relative">
-              <div className="w-20 h-20 rounded-3xl bg-gradient-to-tr from-amber-400 to-amber-200 text-[#064e3b] flex items-center justify-center shadow-2xl font-black">
-                <BrainCircuit className="w-10 h-10 animate-spin" />
-              </div>
-              <span className="absolute -bottom-1 -left-1 w-5 h-5 bg-emerald-400 border-2 border-[#022c22] rounded-full animate-ping"></span>
-            </div>
-
-            <div className="space-y-1">
-              <h3 className="font-heading font-black text-lg sm:text-xl text-amber-300">
-                جارٍ تشغيل محرك المعالجة القرآنية خماسي المسارات...
-              </h3>
-              <p className="text-xs text-slate-300">
-                نحلل الآن أداء الطالب في الأسئلة الـ 10 ونطابق طاقة الحلقات المتاحة
-              </p>
-            </div>
-
-            {/* Stages Stack */}
-            <div className="w-full max-w-md space-y-2.5 text-right">
-              {POST_TEST_STAGES.map(st => {
-                const isPassed = processingStage > st.id;
-                const isCurrent = processingStage === st.id;
-                const IconComp = st.icon;
-
-                return (
-                  <div
-                    key={st.id}
-                    className={`p-3 rounded-2xl border-2 flex items-center justify-between gap-3 transition-all duration-300 ${
-                      isPassed
-                        ? 'bg-emerald-950/60 border-emerald-500/60 text-emerald-200'
-                        : isCurrent
-                        ? 'bg-amber-500/20 border-amber-400 text-white shadow-lg animate-pulse'
-                        : 'bg-white/5 border-white/10 text-slate-400 opacity-40'
-                    }`}
-                  >
-                    <div className="flex items-center gap-3">
-                      <div
-                        className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
-                          isPassed
-                            ? 'bg-emerald-500 text-[#022c22]'
-                            : isCurrent
-                            ? 'bg-amber-400 text-[#064e3b]'
-                            : 'bg-white/10 text-slate-400'
-                        }`}
-                      >
-                        <IconComp className="w-4 h-4" />
-                      </div>
-                      <div>
-                        <p className="text-xs font-black">{st.title}</p>
-                        <p className="text-[10px] opacity-80">{st.desc}</p>
-                      </div>
-                    </div>
-
-                    <div>
-                      {isPassed ? (
-                        <CheckCircle2 className="w-5 h-5 text-emerald-400" />
-                      ) : isCurrent ? (
-                        <span className="text-[10px] font-mono font-bold text-amber-300 bg-black/40 px-2 py-0.5 rounded-md border border-amber-400/30">
-                          جارٍ الفحص...
-                        </span>
-                      ) : (
-                        <span className="text-[10px] font-mono text-slate-500">#{st.id}</span>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        )}
-
-        {/* =========================================================================
-            PHASE 4: PLACEMENT RESULT & ADAPTIVE CARD (Direct Admission / Waiting List)
-           ========================================================================= */}
-        {currentPhase === 'result' && testSummary && (
-          <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-5 bg-gradient-to-b from-[#022c22] via-[#01221a] to-[#022c22] text-white">
-            
-            {/* Ticket & Classification Header Card */}
-            <div className="p-5 rounded-3xl bg-gradient-to-r from-[#064e3b] to-[#022c22] border-2 border-amber-400 shadow-2xl space-y-3">
-              <div className="flex items-center justify-between flex-wrap gap-2">
-                <div className="flex items-center gap-2.5">
-                  <div className="w-10 h-10 rounded-2xl bg-amber-400 text-[#064e3b] flex items-center justify-center font-black shadow-lg">
-                    <Award className="w-6 h-6" />
-                  </div>
-                  <div>
-                    <h3 className="font-heading font-black text-base text-amber-300">
-                      تذكرة التسكين القرآني المعتمدة: [{ticketCode}]
-                    </h3>
-                    <p className="text-xs text-[#86efac]">
-                      الطالب: {studentInitialData.studentName} • المجمع: {complex.name}
-                    </p>
-                  </div>
-                </div>
-
-                <span className="px-3 py-1 rounded-xl bg-amber-400 text-[#064e3b] font-black text-xs shadow-md">
-                  المستوى المصنف: {testSummary.classifiedLevel}
-                </span>
-              </div>
-
-              {/* 4 Score Badges Grid */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 text-center">
-                <div className="p-2.5 rounded-xl bg-[#022c22] border border-[#065f46]">
-                  <span className="text-[10px] text-slate-300 block">دقة الحفظ القرآني</span>
-                  <span className="text-base font-black text-emerald-400 font-mono">{testSummary.memorizationScore}%</span>
-                </div>
-
-                <div className="p-2.5 rounded-xl bg-[#022c22] border border-[#065f46]">
-                  <span className="text-[10px] text-slate-300 block">أحكام التجويد</span>
-                  <span className="text-base font-black text-amber-300 font-mono">{testSummary.tajweedScore}%</span>
-                </div>
-
-                <div className="p-2.5 rounded-xl bg-[#022c22] border border-[#065f46]">
-                  <span className="text-[10px] text-slate-300 block">معدل ثبات الاستحضار</span>
-                  <span className="text-base font-black text-cyan-300 font-mono">{testSummary.retentionScore}%</span>
-                </div>
-
-                <div className="p-2.5 rounded-xl bg-[#022c22] border border-[#065f46]">
-                  <span className="text-[10px] text-slate-300 block">المعدل العام المركب</span>
-                  <span className="text-base font-black text-amber-400 font-mono">{testSummary.overallScore}%</span>
-                </div>
-              </div>
-            </div>
-
-            {/* Admission Request Submitted OR Waiting List Card */}
-            {isWaitingList && waitingEntry ? (
-              <div className="p-5 rounded-3xl bg-amber-950/40 border-2 border-amber-400/80 shadow-2xl space-y-4 animate-in fade-in duration-300">
-                <div className="flex items-center gap-3">
-                  <div className="w-11 h-11 rounded-2xl bg-amber-400 text-amber-950 flex items-center justify-center font-bold shadow-lg shrink-0">
-                    <Clock className="w-6 h-6 animate-pulse" />
-                  </div>
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <h4 className="font-heading font-black text-base text-amber-300">
-                        تم إدراجك في طابور الانتظار الرسمي للمجمع
-                      </h4>
-                      <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-amber-400 text-amber-950">
-                        طابور الانتظار #{waitingEntry.queueNumber}
-                      </span>
-                    </div>
-                    <p className="text-xs text-slate-200">
-                      كود المتابعة والتذكرة المعتمد: <span className="font-mono font-black text-amber-300">[{ticketCode}]</span>
-                    </p>
-                  </div>
-                </div>
-
-                <div className="p-4 rounded-2xl bg-[#022c22] border border-amber-400/40 space-y-2.5 text-xs">
-                  <div className="flex items-center justify-between text-amber-300 font-bold border-b border-amber-400/20 pb-2">
-                    <span className="flex items-center gap-1.5">
-                      <AlertCircle className="w-4 h-4 text-amber-400 shrink-0" />
-                      سبب الإدراج في طابور الانتظار:
-                    </span>
-                    <span className="px-2 py-0.5 rounded-lg bg-red-500/20 text-red-300 border border-red-500/30 text-[11px] font-bold">
-                      الحلقة المرشحة مكتملة العدد
-                    </span>
-                  </div>
-                  <p className="text-slate-200 text-xs leading-relaxed">
-                    الحلقة المرشحة للطالب <strong className="text-white">({matchedHalaqah?.name || 'الحلقة المختارة'})</strong> وصلت إلى طاقتها الاستيعابية الكاملة ({existingStudents.filter(s => s.halaqahId === matchedHalaqah?.id).length}/{matchedHalaqah?.capacity || 15} طالب).
-                  </p>
-                  <p className="text-slate-300 text-[11px] leading-relaxed">
-                    تم توثيق كافة نتائجك في الفحص القرآني (المستوى: {testSummary?.classifiedLevel}) وحجز مقعدك بالترتيب رقم <strong className="text-amber-400 font-black font-mono">#{waitingEntry.queueNumber}</strong> في طابور الانتظار، وسيتواصل معكم المشرف فور توفر مقعد أو فتح حلقة جديدة بالمجمع.
-                  </p>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    onWaitingListAdded(waitingEntry);
-                  }}
-                  className="w-full py-4 rounded-2xl bg-gradient-to-r from-amber-400 to-amber-500 hover:brightness-110 text-amber-950 font-black text-sm shadow-xl transition-all cursor-pointer flex items-center justify-center gap-2 active:scale-95"
-                >
-                  <Check className="w-5 h-5 stroke-[3]" />
-                  <span>تأكيد الإدراج في طابور الانتظار ومتابعة الطلب ➔</span>
-                </button>
-              </div>
-            ) : (
-              <div className="p-5 rounded-3xl bg-[#064e3b]/80 border-2 border-emerald-400/80 shadow-2xl space-y-4">
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-2xl bg-emerald-400 text-[#022c22] flex items-center justify-center font-bold shadow-lg">
-                    <CheckCircle2 className="w-6 h-6" />
-                  </div>
-                  <div>
-                    <h4 className="font-heading font-black text-base text-emerald-300">
-                      تم إتمام الفحص التشخيصي وإرسال ملفك للمشرف بنجاح
-                    </h4>
-                    <p className="text-xs text-slate-200">
-                      كود التذكرة الخاص بطلبك: <span className="font-mono font-black text-amber-300">[{ticketCode}]</span>
-                    </p>
-                  </div>
-                </div>
-
-                <div className="p-4 rounded-2xl bg-[#022c22] border border-[#065f46] space-y-2 text-xs">
-                  <span className="font-black text-amber-300 flex items-center gap-1.5">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                    حالة الطلب: تم الرفع إلى لوحة المشرف العام للمجمع
-                  </span>
-                  <p className="text-slate-300 text-xs leading-relaxed">
-                    تم رصد وتوثيق كافة نتائجك في التجويد وثبات الاستحضار والمتشابهات بنجاح. سيقوم المشرف العام بمراجعة الملف واعتماد تسكينك في المسجد والحلقة المعتمدة، كما يمكنك متابعة حالة طلبك برقم التذكرة عبر البوابة.
-                  </p>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (createdStudent) {
-                      onPlacementSuccess(createdStudent);
-                    }
-                  }}
-                  className="w-full py-4 rounded-2xl bg-gradient-to-r from-emerald-400 to-emerald-500 hover:brightness-110 text-[#022c22] font-black text-sm shadow-xl transition-all cursor-pointer flex items-center justify-center gap-2 active:scale-95"
-                >
-                  <Check className="w-5 h-5 stroke-[3]" />
-                  <span>إنهاء وتتبع حالة الطلب ➔</span>
-                </button>
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* Modal: All 114 Surahs Multi-Select Picker */}
-        {isWeakSurahsModalOpen && (
-          <div className="fixed inset-0 z-[10000] flex items-center justify-center p-3 sm:p-5 bg-black/90 backdrop-blur-md">
-            <div className="w-full max-w-xl bg-[#022c22] border-2 border-amber-400/80 rounded-3xl shadow-2xl p-5 space-y-4 max-h-[85vh] flex flex-col text-white">
-              <div className="flex items-center justify-between border-b border-[#065f46] pb-3">
-                <div className="flex items-center gap-2">
-                  <BrainCircuit className="w-5 h-5 text-amber-400" />
-                  <h4 className="font-heading font-black text-sm sm:text-base text-amber-300">
-                    اختر السور التي تحتاج مراجعة علاجية (من 114 سورة)
-                  </h4>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setIsWeakSurahsModalOpen(false)}
-                  className="text-xs text-slate-400 hover:text-white px-2.5 py-1 rounded-xl border border-white/10"
-                >
-                  إغلاق
-                </button>
-              </div>
-
-              {/* Search input */}
-              <div className="relative">
-                <input
-                  type="text"
-                  value={surahSearchTerm}
-                  onChange={e => setSurahSearchTerm(e.target.value)}
-                  placeholder="ابحث باسم السورة (البقرة، آل عمران، الكهف، مريم، يوسف، الملك...)"
-                  className="w-full bg-[#064e3b] border border-[#065f46] focus:border-[#fbbf24] rounded-2xl py-2 px-3.5 pr-9 text-xs text-white placeholder-slate-400 outline-none font-bold"
-                />
-                <Search className="w-4 h-4 text-amber-300 absolute right-3 top-2.5" />
-              </div>
-
-              {/* Grid of 114 Surahs */}
-              <div className="flex-1 overflow-y-auto grid grid-cols-2 sm:grid-cols-3 gap-2 p-1 max-h-[420px] scrollbar-thin">
-                {filteredSurahs.map(s => {
-                  const isSelected = selectedWeakSurahs.includes(s.number);
+          {/* PHASE 1: ONE-BY-ONE MCQ ONBOARDING */}
+          {phase === 'onboarding' && (
+            <div className="space-y-6 py-2">
+              {/* Step Indicator */}
+              <div className="flex items-center justify-center gap-2">
+                {(['direction', 'age', 'tajweed'] as OnboardingStep[]).map((st, idx) => {
+                  const active = onboardingStep === st;
+                  const done =
+                    (onboardingStep === 'age' && idx === 0) ||
+                    (onboardingStep === 'tajweed' && idx < 2) ||
+                    onboardingStep === 'analyzing';
                   return (
-                    <button
-                      key={s.number}
-                      type="button"
-                      onClick={() => toggleWeakSurah(s.number)}
-                      className={`p-2 rounded-xl text-right border text-xs font-bold transition-all cursor-pointer flex items-center justify-between gap-1 ${
-                        isSelected
-                          ? 'bg-amber-400 text-[#064e3b] border-amber-300 shadow-md font-black'
-                          : 'bg-[#064e3b] text-slate-200 border-[#065f46] hover:bg-[#065f46]'
-                      }`}
-                    >
-                      <span className="truncate">{s.number}. {s.name}</span>
-                      {isSelected ? (
-                        <Check className="w-3.5 h-3.5 shrink-0 stroke-[3]" />
-                      ) : (
-                        <span className="text-[10px] opacity-40 font-mono">ج{s.juz}</span>
-                      )}
-                    </button>
+                    <div
+                      key={st}
+                      className="h-2.5 rounded-full transition-all duration-300"
+                      style={{
+                        width: active ? 44 : 18,
+                        backgroundColor: active || done ? lightTheme.accent : lightTheme.border
+                      }}
+                    />
                   );
                 })}
               </div>
 
-              <div className="pt-2 border-t border-[#065f46] flex items-center justify-between">
-                <span className="text-xs text-amber-300 font-bold">
-                  تم تحديد ({selectedWeakSurahs.length}) سورة
-                </span>
+              {onboardingStep === 'direction' && (
+                <div className="space-y-5 max-w-xl mx-auto text-center">
+                  <div
+                    className="w-14 h-14 rounded-2xl mx-auto flex items-center justify-center border-2"
+                    style={{ backgroundColor: lightTheme.accentSoft, borderColor: lightTheme.accentSoftBorder, color: lightTheme.accent }}
+                  >
+                    <Compass className="w-7 h-7" />
+                  </div>
+                  <div className="space-y-1.5">
+                    <span className="text-xs font-black" style={{ color: lightTheme.accentInk }}>السؤال الأول من ٣</span>
+                    <h3 className="text-xl sm:text-2xl font-black font-heading">هل بدأت تحفظ من الأسفل (من الناس للبقرة) أم من الأعلى (من البقرة للناس)؟</h3>
+                    <p className="text-xs font-bold" style={{ color: lightTheme.subtext }}>
+                      سيقوم الذكاء الاصطناعي ببناء الاختبار وخطة المراجعة بناءً على مسار حفظك.
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDirection('from_nas');
+                        setOnboardingStep('age');
+                      }}
+                      className="p-5 rounded-2xl border-2 border-b-4 text-right space-y-1.5 cursor-pointer transition-all hover:scale-[1.01] active:translate-y-[2px]"
+                      style={{
+                        backgroundColor: direction === 'from_nas' ? lightTheme.accentSoft : lightTheme.secondary,
+                        borderColor: direction === 'from_nas' ? lightTheme.accent : lightTheme.border,
+                        borderBottomColor: direction === 'from_nas' ? lightTheme.accentShadow : lightTheme.cardShadow
+                      }}
+                    >
+                      <div className="font-black text-base" style={{ color: lightTheme.text }}>من الناس إلى البقرة</div>
+                      <div className="text-xs font-bold" style={{ color: lightTheme.subtext }}>البدء من جزء عمّ وقصار السور صعوداً</div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDirection('from_baqarah');
+                        setOnboardingStep('age');
+                      }}
+                      className="p-5 rounded-2xl border-2 border-b-4 text-right space-y-1.5 cursor-pointer transition-all hover:scale-[1.01] active:translate-y-[2px]"
+                      style={{
+                        backgroundColor: direction === 'from_baqarah' ? lightTheme.accentSoft : lightTheme.secondary,
+                        borderColor: direction === 'from_baqarah' ? lightTheme.accent : lightTheme.border,
+                        borderBottomColor: direction === 'from_baqarah' ? lightTheme.accentShadow : lightTheme.cardShadow
+                      }}
+                    >
+                      <div className="font-black text-base" style={{ color: lightTheme.text }}>من البقرة إلى الناس</div>
+                      <div className="text-xs font-bold" style={{ color: lightTheme.subtext }}>البدء من أول المصحف والسور الطوال نزولاً</div>
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {onboardingStep === 'age' && (
+                <div className="space-y-5 max-w-xl mx-auto text-center">
+                  <div className="space-y-1.5">
+                    <span className="text-xs font-black" style={{ color: lightTheme.accentInk }}>السؤال الثاني من ٣</span>
+                    <h3 className="text-xl sm:text-2xl font-black font-heading">كم عمرك؟</h3>
+                    <p className="text-xs font-bold" style={{ color: lightTheme.subtext }}>
+                      اختر الفئة العمرية المناسبة لتحديد مستوى وأسلوب الأسئلة:
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
+                    {ageChoices.map(choice => (
+                      <button
+                        key={choice.label}
+                        type="button"
+                        onClick={() => {
+                          setAge(choice.value);
+                          setOnboardingStep('tajweed');
+                        }}
+                        className="p-4 rounded-2xl border-2 border-b-4 text-right cursor-pointer transition-all hover:scale-[1.01] active:translate-y-[2px]"
+                        style={{
+                          backgroundColor: lightTheme.secondary,
+                          borderColor: lightTheme.border,
+                          borderBottomColor: lightTheme.cardShadow
+                        }}
+                      >
+                        <div className="font-black text-sm" style={{ color: lightTheme.text }}>{choice.label}</div>
+                      </button>
+                    ))}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setOnboardingStep('direction')}
+                    className="text-xs font-bold underline cursor-pointer"
+                    style={{ color: lightTheme.subtext }}
+                  >
+                    الرجوع للسؤال السابق
+                  </button>
+                </div>
+              )}
+
+              {onboardingStep === 'tajweed' && (
+                <div className="space-y-5 max-w-xl mx-auto text-center">
+                  <div className="space-y-1.5">
+                    <span className="text-xs font-black" style={{ color: lightTheme.accentInk }}>السؤال الثالث من ٣</span>
+                    <h3 className="text-xl sm:text-2xl font-black font-heading">هل تعرف أحكام التجويد؟</h3>
+                    <p className="text-xs font-bold" style={{ color: lightTheme.subtext }}>
+                      سيقوم الذكاء الاصطناعي الآن بتحليل جميع بياناتك وبناء الاختبار كاملاً دفعة واحدة.
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => handleCompleteOnboardingAndGenerateExam(true)}
+                      className="p-5 rounded-2xl border-2 border-b-4 text-right space-y-1 cursor-pointer transition-all hover:scale-[1.01]"
+                      style={{
+                        backgroundColor: lightTheme.secondary,
+                        borderColor: lightTheme.accent,
+                        borderBottomColor: lightTheme.accentShadow
+                      }}
+                    >
+                      <div className="font-black text-base" style={{ color: lightTheme.text }}>نعم، أعرف أحكام التجويد</div>
+                      <div className="text-xs font-bold" style={{ color: lightTheme.subtext }}>اختبار متدرج لمعايرة مستواك الدقيق في التجويد</div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => handleCompleteOnboardingAndGenerateExam(false)}
+                      className="p-5 rounded-2xl border-2 border-b-4 text-right space-y-1 cursor-pointer transition-all hover:scale-[1.01]"
+                      style={{
+                        backgroundColor: lightTheme.secondary,
+                        borderColor: lightTheme.border,
+                        borderBottomColor: lightTheme.cardShadow
+                      }}
+                    >
+                      <div className="font-black text-base" style={{ color: lightTheme.text }}>لا / ما زلت في البداية</div>
+                      <div className="text-xs font-bold" style={{ color: lightTheme.subtext }}>أسئلة تطبيقية ميسرة لقياس القراءة والنطق</div>
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {onboardingStep === 'analyzing' && (
+                <div className="py-12 text-center space-y-4">
+                  <Loader2 className="w-12 h-12 animate-spin mx-auto" style={{ color: lightTheme.accent }} />
+                  <h3 className="text-lg font-black">يقوم الذكاء الاصطناعي الآن بتحليل ملفك وإعداد اختبارك الموحد...</h3>
+                  <p className="text-xs font-bold max-w-md mx-auto" style={{ color: lightTheme.subtext }}>
+                    مراجعة الأجزاء المحفوظة، مسار الحفظ، التجويد، وتجهيز أسئلة «أكمل» الصوتية بنظام ترتيل الذكي.
+                  </p>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* PHASE 2: ANTI-CHEAT LOCK SCREEN */}
+          {phase === 'locked' && (
+            <div className="py-10 text-center space-y-5 max-w-md mx-auto">
+              <div className="w-16 h-16 rounded-3xl mx-auto flex items-center justify-center bg-red-100 border-2 border-red-400 text-red-600">
+                <ShieldAlert className="w-8 h-8" />
+              </div>
+              <div className="space-y-2">
+                <h3 className="text-xl font-black text-red-700">تم إغلاق الاختبار تلقائياً!</h3>
+                <p className="text-xs font-bold leading-relaxed" style={{ color: lightTheme.subtext }}>
+                  {antiCheatReason || 'تم رصد مغادرة صفحة الاختبار أو الانتقال لنافذة أخرى، وبموجب نظام الأمان يُغلق الاختبار فوراً لضمان نزاهة التقييم.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={onCancel}
+                className="px-6 py-3 rounded-2xl border-2 border-b-4 font-black text-xs cursor-pointer"
+                style={{
+                  backgroundColor: lightTheme.accent,
+                  borderColor: lightTheme.accent,
+                  borderBottomColor: lightTheme.accentShadow,
+                  color: lightTheme.accentText
+                }}
+              >
+                العودة لبوابة المجمع
+              </button>
+            </div>
+          )}
+
+          {/* PHASE 3: UNIFIED EXAM (MCQs + 50% AKMAL LIVE VOICE + FINAL VISIBLE READING PASSAGE) */}
+          {phase === 'exam' && exam && currentExamItem && (
+            <div className="space-y-5">
+              {/* Top Progress & Anti-Cheat Reminder */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between text-xs font-black">
+                  <span style={{ color: lightTheme.accentInk }}>
+                    السؤال {examStepIndex + 1} من {examItems.length}
+                  </span>
+                  <span style={{ color: lightTheme.subtext }}>
+                    {currentExamItem.kind === 'mcq'
+                      ? currentExamItem.data.category === 'tajweed'
+                        ? 'معايرة مستوى التجويد'
+                        : 'اختبار الحفظ والاستحضار'
+                      : currentExamItem.kind === 'akmal'
+                      ? `أكمل صوتياً (${currentExamItem.data.spanLabel}) — ٥٠٪ من الاختبار`
+                      : 'مقطع القراءة التطبيقي النهائي'}
+                  </span>
+                </div>
+                <div className="w-full h-2.5 rounded-full overflow-hidden border" style={{ backgroundColor: lightTheme.secondary, borderColor: lightTheme.border }}>
+                  <div
+                    className="h-full transition-all duration-300"
+                    style={{
+                      width: `${Math.round(((examStepIndex + 1) / examItems.length) * 100)}%`,
+                      backgroundColor: lightTheme.accent
+                    }}
+                  />
+                </div>
+              </div>
+
+              {/* A. MCQ QUESTION */}
+              {currentExamItem.kind === 'mcq' && (
+                <div
+                  className="p-5 sm:p-6 rounded-2xl border-2 space-y-4"
+                  style={{ backgroundColor: lightTheme.secondary, borderColor: lightTheme.border }}
+                >
+                  {currentExamItem.data.ruleOrSurahTag && (
+                    <span
+                      className="inline-block text-[11px] font-black px-3 py-1 rounded-full border"
+                      style={{
+                        backgroundColor: lightTheme.accentSoft,
+                        borderColor: lightTheme.accentSoftBorder,
+                        color: lightTheme.accentInk
+                      }}
+                    >
+                      {currentExamItem.data.ruleOrSurahTag}
+                    </span>
+                  )}
+                  <h3 className="text-base sm:text-lg font-black leading-relaxed">
+                    {currentExamItem.data.questionText}
+                  </h3>
+                  <div className="space-y-2.5">
+                    {currentExamItem.data.options.map(opt => {
+                      const chosen = mcqAnswers[currentExamItem.data.id]?.selectedId === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() =>
+                            setMcqAnswers(prev => ({
+                              ...prev,
+                              [currentExamItem.data.id]: { selectedId: opt.id, isCorrect: opt.isCorrect }
+                            }))
+                          }
+                          className="w-full p-3.5 rounded-xl border-2 text-right font-bold text-xs sm:text-sm flex items-center justify-between gap-2 cursor-pointer transition-all"
+                          style={
+                            chosen
+                              ? {
+                                  backgroundColor: lightTheme.accentSoft,
+                                  borderColor: lightTheme.accent,
+                                  color: lightTheme.accentInk
+                                }
+                              : {
+                                  backgroundColor: lightTheme.card,
+                                  borderColor: lightTheme.border,
+                                  color: lightTheme.text
+                                }
+                          }
+                        >
+                          <span className="font-quran text-base">{opt.label}</span>
+                          {chosen && <CheckCircle2 className="w-4 h-4 shrink-0" style={{ color: lightTheme.accent }} />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* B. TARTEEL-STYLE AKMAL LIVE VOICE QUESTION (50% OF TEST) */}
+              {currentExamItem.kind === 'akmal' && (() => {
+                const q = currentExamItem.data;
+                const evalData = akmalResultsMap[q.id];
+                return (
+                  <div
+                    className="p-5 sm:p-6 rounded-2xl border-2 space-y-5"
+                    style={{ backgroundColor: lightTheme.secondary, borderColor: lightTheme.accentSoftBorder }}
+                  >
+                    <div className="flex items-center justify-between flex-wrap gap-2">
+                      <span
+                        className="text-xs font-black px-3 py-1 rounded-full border"
+                        style={{ backgroundColor: lightTheme.accentSoft, borderColor: lightTheme.accentSoftBorder, color: lightTheme.accentInk }}
+                      >
+                        أكمل التلاوة غيباً • سورة {q.surahName} ({q.spanLabel})
+                      </span>
+                      <span className="text-[11px] font-bold" style={{ color: lightTheme.subtext }}>
+                        من آية {q.startAyah} إلى آية {q.endAyah} (يتوقف التسجيل تلقائياً عند نهاية المقطع)
+                      </span>
+                    </div>
+
+                    {/* Cue Card: ONLY startCue and endCue shown, middle verses HIDDEN */}
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                      <div className="p-4 rounded-xl border" style={{ backgroundColor: lightTheme.card, borderColor: lightTheme.border }}>
+                        <span className="text-[11px] font-black block mb-1" style={{ color: lightTheme.accentInk }}>
+                          ابدأ التسميع من قول الله تعالى:
+                        </span>
+                        <div className="text-lg font-quran font-bold leading-relaxed" style={{ color: lightTheme.text }}>
+                          ﴿{q.startCue} ...﴾
+                        </div>
+                      </div>
+                      <div className="p-4 rounded-xl border" style={{ backgroundColor: lightTheme.card, borderColor: lightTheme.border }}>
+                        <span className="text-[11px] font-black block mb-1" style={{ color: lightTheme.subtext }}>
+                          توقف عند الوصول إلى ختام المقطع:
+                        </span>
+                        <div className="text-lg font-quran font-bold leading-relaxed" style={{ color: lightTheme.accentInk }}>
+                          ﴿... {q.endCue}﴾
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Mic Control */}
+                    <div className="flex flex-col items-center justify-center gap-3 py-2">
+                      {!isRecording ? (
+                        <button
+                          type="button"
+                          disabled={isEvaluatingVoice}
+                          onClick={() =>
+                            handleStartVoiceCapture({
+                              id: q.id,
+                              expectedText: q.expectedText,
+                              endCue: q.endCue,
+                              mode: 'akmal'
+                            })
+                          }
+                          className="w-20 h-20 rounded-full border-4 flex items-center justify-center shadow-lg cursor-pointer transition-transform hover:scale-105 disabled:opacity-50"
+                          style={{
+                            backgroundColor: lightTheme.accent,
+                            borderColor: lightTheme.accentSoftBorder,
+                            color: lightTheme.accentText
+                          }}
+                          title="اضغط لبدء التلاوة"
+                        >
+                          {isEvaluatingVoice ? <Loader2 className="w-8 h-8 animate-spin" /> : <Mic className="w-8 h-8" />}
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={handleStopRecordingAndEvaluate}
+                          className="w-20 h-20 rounded-full border-4 flex items-center justify-center shadow-lg cursor-pointer animate-pulse bg-red-600 border-red-300 text-white"
+                          title="إيقاف وتصحيح التلاوة"
+                        >
+                          <Square className="w-7 h-7 fill-current" />
+                        </button>
+                      )}
+                      <span className="text-xs font-black text-center" style={{ color: isRecording ? '#DC2626' : lightTheme.subtext }}>
+                        {isRecording
+                          ? 'جاري الاستماع لتلاوتك بدقة ترتيل...'
+                          : isEvaluatingVoice
+                          ? 'جاري التصحيح بالذكاء الاصطناعي...'
+                          : evalData
+                          ? 'اضغط الميكروفون إذا أردت إعادة التسميع'
+                          : 'اضغط الميكروفون ثم اقرأ الآيات غيباً حتى نهاية المقطع'}
+                      </span>
+                    </div>
+
+                    {liveTranscript && isRecording && (
+                      <div className="p-3 rounded-xl border text-xs font-bold text-center" style={{ backgroundColor: lightTheme.card, borderColor: lightTheme.border }}>
+                        {liveTranscript}
+                      </div>
+                    )}
+                    {voiceStatusNote && (
+                      <p className="text-center text-xs font-bold" style={{ color: lightTheme.accentInk }}>
+                        {voiceStatusNote}
+                      </p>
+                    )}
+
+                    {/* Graded Token Highlight Result (Yellow = Harakah, Red = Word) */}
+                    {evalData && (
+                      <div className="space-y-3 pt-2 border-t" style={{ borderColor: lightTheme.border }}>
+                        <div className="flex items-center justify-between flex-wrap gap-2 text-xs font-black">
+                          <span>نتيجة التسميع (الحفظ: {evalData.wordAccuracyScore}% • التجويد والحركات: {evalData.tajweedScore}%)</span>
+                          <div className="flex items-center gap-2 text-[11px]">
+                            <span className="px-2 py-0.5 rounded border bg-yellow-200 border-yellow-500 text-yellow-950">أصفر = خطأ حركة</span>
+                            <span className="px-2 py-0.5 rounded border bg-red-200 border-red-500 text-red-900">أحمر = خطأ كلمة</span>
+                          </div>
+                        </div>
+                        {renderEvaluatedTokens(evalData.tokens)}
+                        <p className="text-xs font-bold" style={{ color: lightTheme.subtext }}>
+                          {evalData.feedback}
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
+              {/* C. FINAL VISIBLE READING PASSAGE */}
+              {currentExamItem.kind === 'reading' && (() => {
+                const passage = currentExamItem.data;
+                return (
+                  <div
+                    className="p-5 sm:p-6 rounded-2xl border-2 space-y-5"
+                    style={{ backgroundColor: lightTheme.secondary, borderColor: lightTheme.accent }}
+                  >
+                    <div className="flex items-center justify-between flex-wrap gap-2">
+                      <span
+                        className="text-xs font-black px-3 py-1 rounded-full border"
+                        style={{ backgroundColor: lightTheme.accentSoft, borderColor: lightTheme.accentSoftBorder, color: lightTheme.accentInk }}
+                      >
+                        المرحلة الختامية: قراءة المقطع الظاهر وتقييم التجويد
+                      </span>
+                      <span className="text-xs font-bold" style={{ color: lightTheme.subtext }}>
+                        سورة {passage.surahName} (الآيات {passage.startAyah} - {passage.endAyah})
+                      </span>
+                    </div>
+
+                    <div
+                      className="p-5 rounded-2xl border text-xl sm:text-2xl font-quran leading-loose text-center"
+                      style={{ backgroundColor: lightTheme.card, borderColor: lightTheme.border, color: lightTheme.text }}
+                    >
+                      ﴿{passage.visibleText}﴾
+                    </div>
+
+                    <div className="flex flex-col items-center gap-3">
+                      {!isRecording ? (
+                        <button
+                          type="button"
+                          disabled={isEvaluatingVoice}
+                          onClick={() =>
+                            handleStartVoiceCapture({
+                              id: 'final_reading',
+                              expectedText: passage.visibleText.replace(/۝/g, ' '),
+                              mode: 'reading'
+                            })
+                          }
+                          className="px-6 py-3 rounded-2xl border-2 border-b-4 font-black text-xs flex items-center gap-2 cursor-pointer"
+                          style={{
+                            backgroundColor: lightTheme.accent,
+                            borderColor: lightTheme.accent,
+                            borderBottomColor: lightTheme.accentShadow,
+                            color: lightTheme.accentText
+                          }}
+                        >
+                          {isEvaluatingVoice ? <Loader2 className="w-4 h-4 animate-spin" /> : <Mic className="w-4 h-4" />}
+                          <span>{readingResult ? 'إعادة قراءة المقطع' : 'اضغط وابدأ قراءة المقطع الظاهر'}</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={handleStopRecordingAndEvaluate}
+                          className="px-6 py-3 rounded-2xl border-2 border-b-4 font-black text-xs flex items-center gap-2 cursor-pointer bg-red-600 border-red-700 text-white animate-pulse"
+                        >
+                          <Square className="w-4 h-4 fill-current" />
+                          <span>إيقاف وتحليل القراءة والأحكام</span>
+                        </button>
+                      )}
+                    </div>
+
+                    {readingResult && (
+                      <div className="space-y-3 pt-2 border-t" style={{ borderColor: lightTheme.border }}>
+                        <div className="text-xs font-black">
+                          جودة القراءة: {readingResult.wordAccuracyScore}% • تطبيق التجويد: {readingResult.tajweedScore}%
+                        </div>
+                        {renderEvaluatedTokens(readingResult.tokens)}
+                        {readingResult.tajweedRulesAssessed && readingResult.tajweedRulesAssessed.length > 0 && (
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                            {readingResult.tajweedRulesAssessed.map((r, i) => (
+                              <div key={i} className="p-2.5 rounded-xl border text-xs" style={{ backgroundColor: lightTheme.card, borderColor: lightTheme.border }}>
+                                <div className="font-black" style={{ color: lightTheme.accentInk }}>{r.rule}: {r.score}%</div>
+                                <div className="text-[11px]" style={{ color: lightTheme.subtext }}>{r.note}</div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
+              {/* Exam Footer Nav */}
+              <div className="flex items-center justify-between gap-3 pt-2 border-t" style={{ borderColor: lightTheme.border }}>
                 <button
                   type="button"
-                  onClick={() => setIsWeakSurahsModalOpen(false)}
-                  className="px-5 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-[#064e3b] font-black text-xs shadow-md cursor-pointer"
+                  disabled={examStepIndex === 0 || isRecording || isEvaluatingVoice}
+                  onClick={() => {
+                    setVoiceStatusNote('');
+                    setLiveTranscript('');
+                    setExamStepIndex(i => Math.max(0, i - 1));
+                  }}
+                  className="px-4 py-2.5 rounded-2xl border text-xs font-black flex items-center gap-1.5 cursor-pointer disabled:opacity-40"
+                  style={{ backgroundColor: lightTheme.secondary, borderColor: lightTheme.border, color: lightTheme.text }}
                 >
-                  اعتماد التحديد ({selectedWeakSurahs.length})
+                  <ChevronRight className="w-4 h-4" />
+                  <span>السابق</span>
                 </button>
+
+                {examStepIndex < examItems.length - 1 ? (
+                  <button
+                    type="button"
+                    disabled={isRecording || isEvaluatingVoice}
+                    onClick={() => {
+                      setVoiceStatusNote('');
+                      setLiveTranscript('');
+                      setExamStepIndex(i => Math.min(examItems.length - 1, i + 1));
+                    }}
+                    className="px-6 py-2.5 rounded-2xl border-2 border-b-4 text-xs font-black flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                    style={{
+                      backgroundColor: lightTheme.accent,
+                      borderColor: lightTheme.accent,
+                      borderBottomColor: lightTheme.accentShadow,
+                      color: lightTheme.accentText
+                    }}
+                  >
+                    <span>التالي</span>
+                    <ChevronLeft className="w-4 h-4" />
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={isRecording || isEvaluatingVoice}
+                    onClick={handleFinishAndSubmitExam}
+                    className="px-7 py-3 rounded-2xl border-2 border-b-4 text-xs sm:text-sm font-black flex items-center gap-2 cursor-pointer disabled:opacity-50"
+                    style={{
+                      backgroundColor: '#10B981',
+                      borderColor: '#059669',
+                      borderBottomColor: '#047857',
+                      color: '#FFFFFF'
+                    }}
+                  >
+                    <Check className="w-4 h-4 stroke-[3]" />
+                    <span>تم وإنهاء الاختبار</span>
+                  </button>
+                )}
               </div>
             </div>
-          </div>
-        )}
+          )}
 
+          {/* PHASE 4: BACKGROUND ANALYZING SCREEN ("لا تغادر الصفحة") */}
+          {phase === 'submitting' && (
+            <div className="py-12 text-center space-y-5 max-w-md mx-auto">
+              <Loader2 className="w-12 h-12 animate-spin mx-auto" style={{ color: lightTheme.accent }} />
+              <div className="space-y-2">
+                <h3 className="text-xl font-black" style={{ color: lightTheme.text }}>
+                  الرجاء عدم مغادرة الصفحة
+                </h3>
+                <p className="text-xs font-bold leading-relaxed" style={{ color: lightTheme.subtext }}>
+                  {submittingMessage}
+                </p>
+              </div>
+              <div className="p-3 rounded-2xl border text-[11px] font-bold" style={{ backgroundColor: lightTheme.accentSoft, borderColor: lightTheme.accentSoftBorder, color: lightTheme.accentInk }}>
+                تعمل العملية بأمان على خادم المنصة ولن تضيع نتائجك أو خطتك الأسبوعية حتى لو انقطع الاتصال.
+              </div>
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

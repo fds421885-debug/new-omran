@@ -89,12 +89,37 @@ export interface QuranComplex {
   googleWorkspaceConfig?: GoogleOAuthConfig;
 }
 
+export interface HolidayPeriod {
+  id: string;
+  name: string;
+  startDate: string; // YYYY-MM-DDTHH:mm or YYYY-MM-DD
+  endDate: string;   // YYYY-MM-DDTHH:mm or YYYY-MM-DD
+  aiAdjustedPreReturn?: boolean;
+  preReturnProcessedAt?: string;
+  createdAt?: string;
+}
+
+export interface QuranicDayPeriod {
+  id: string;
+  title: string;
+  startDate: string; // YYYY-MM-DDTHH:mm or YYYY-MM-DD
+  endDate: string;   // YYYY-MM-DDTHH:mm or YYYY-MM-DD
+  aiAdjustedPostEvent?: boolean;
+  postDayProcessedAt?: string;
+  createdAt?: string;
+}
+
 export interface ComplexPlanScheduleConfig {
+  complexId?: string;
   selectedDays: string[]; // e.g. ['sun', 'mon', 'tue', 'wed', 'thu']
-  dailyHours: number; // e.g. 2.0
-  strategyPreset: 'tathbeet_first' | 'standard' | 'intensive';
-  targetScope: 'all' | string;
+  workdaysCount?: number;
+  dailyHours?: number; // e.g. 2.0
+  strategyPreset?: 'tathbeet_first' | 'standard' | 'intensive';
+  targetScope?: 'all' | string;
+  holidays?: HolidayPeriod[];
+  quranicDays?: QuranicDayPeriod[];
   lastUpdated?: string;
+  updatedAt?: string;
   updatedByName?: string;
 }
 
@@ -527,6 +552,15 @@ export interface StudentRegistrationApplication {
     questionType: PortalQuestionType;
     answer: any;
   }>;
+
+  // خطة الأسبوع الأول التلقائية وتقرير التقييم التفاعلي وأكمل
+  firstWeekPlan?: FirstWeekDailyPlanItem[];
+  placementAssessment?: PlacementAssessmentData;
+  recommendedHalaqahId?: string;
+  recommendedHalaqahName?: string;
+  placementJobId?: string;
+  placementCompletedAt?: string;
+  submittedAt?: string;
 }
 
 export interface HalaqahReviewLink {
@@ -1167,6 +1201,29 @@ export interface Student {
   attendanceCount?: number; // عدد أيام الحضور المحسوبة
   completedParts?: number; // عدد الأجزاء المكتملة
   retentionRate?: number; // معدل ثبات الاسترجاع
+  firstWeekPlan?: FirstWeekDailyPlanItem[];
+  placementAssessment?: PlacementAssessmentData;
+  isNewPlacementStudent?: boolean;
+  placementCompletedAt?: string;
+  recommendedHalaqahId?: string;
+  recommendedHalaqahName?: string;
+  nextDayAssignment?: {
+    date?: string;
+    newSurah?: string;
+    newSurahNumber?: number;
+    newFromAyah?: number;
+    newToAyah?: number;
+    newDescription?: string;
+    reviewDescription?: string;
+    newMemorization?: string;
+    review?: string;
+    notes?: string;
+    source?: string;
+    reviewSurahs?: string[];
+    focusNote?: string;
+    generatedBy?: string;
+    updatedAt?: string;
+  };
   updatedAt?: string;
   createdAt: string;
 }
@@ -2138,10 +2195,32 @@ export const DEFAULT_AI_USAGE_METRICS: AIUsageMetrics = {
   totalAllTimeRequests: 0
 };
 
+export interface AIKeyPoolEntry {
+  id: string;
+  apiKey: string;
+  label: string;
+  model?: string;
+  complexId?: string;
+  isEnabled?: boolean;
+  status: 'active' | 'exhausted' | 'invalid' | 'disabled';
+  exhaustedUntil?: string;
+  exhaustedAt?: string;
+  usageCountToday?: number;
+  lastError?: string;
+  lastUsedAt?: string;
+  addedAt?: string;
+  createdAt?: string;
+}
+
 export interface PlatformAIConfig {
   masterApiKey: string;
   masterModel: string;
   isMasterEnabled: boolean;
+  masterKeyPool?: AIKeyPoolEntry[];
+  activeMasterPoolKeyId?: string;
+  complexKeyPools?: Record<string, AIKeyPoolEntry[]>;
+  activeComplexPoolKeyIds?: Record<string, string>;
+  autoRotateOnQuota?: boolean;
   lastVerifiedAt?: string;
   lastVerifiedLatencyMs?: number;
   lastVerifiedMessage?: string;
@@ -2161,6 +2240,10 @@ export const DEFAULT_AI_CONFIG: PlatformAIConfig = {
   masterApiKey: '',
   masterModel: 'gemini-3.8-flash',
   isMasterEnabled: true,
+  masterKeyPool: [],
+  complexKeyPools: {},
+  activeComplexPoolKeyIds: {},
+  autoRotateOnQuota: true,
   groupAllocations: [],
   rolePolicies: {
     supervisors: 'master',
@@ -2170,6 +2253,98 @@ export const DEFAULT_AI_CONFIG: PlatformAIConfig = {
   },
   usageMetrics: DEFAULT_AI_USAGE_METRICS
 };
+
+export interface AkmalWordDiffToken {
+  text: string;
+  expected: string;
+  spoken?: string;
+  status: 'correct' | 'harakah_error' | 'word_error' | 'missing';
+  note?: string;
+}
+
+export interface FirstWeekDailyPlanItem {
+  dayIndex: number; // 1..workdaysCount
+  dayKey: string;   // e.g. 'sun'
+  dayName: string;  // e.g. 'الأحد'
+  date?: string;
+  newSurahNumber?: number;
+  newSurahName?: string;
+  newFromAyah?: number;
+  newToAyah?: number;
+  newDescription: string;
+  reviewDescription: string;
+  newPortion?: string;
+  reviewPortion?: string;
+  reviewFocusSurahs?: string[];
+  tathbeetNote?: string;
+  completed?: boolean;
+}
+
+export interface PlacementAssessmentData {
+  direction: 'from_nas' | 'from_baqarah';
+  age: number;
+  knowsTajweed: boolean;
+  tajweedLevel: string; // e.g. 'مبتدئ', 'متوسط', 'متقن'
+  tajweedScore: number; // 0..100
+  memorizationScore: number; // 0..100
+  akmalScore: number; // 0..100
+  readingPassageScore: number; // 0..100
+  overallScore: number; // 0..100
+  strengths: string[];
+  weaknesses: string[];
+  tajweedRulesAssessed?: Array<{
+    rule: string; // الغنة، الإقلاب، الإدغام، المد، القلقلة...
+    score: number;
+    note: string;
+  }>;
+  akmalResults?: Array<{
+    questionId: string;
+    surahNumber: number;
+    surahName: string;
+    startAyah: number;
+    endAyah: number;
+    startCue: string;
+    endCue: string;
+    transcript: string;
+    wordAccuracyScore: number;
+    tajweedScore: number;
+    reachedEnd: boolean;
+    feedback: string;
+    tokens: AkmalWordDiffToken[];
+  }>;
+  readingPassageResult?: {
+    surahName: string;
+    ayahRange: string;
+    transcript: string;
+    wordAccuracyScore: number;
+    tajweedScore: number;
+    feedback: string;
+    tokens: AkmalWordDiffToken[];
+  };
+  antiCheatViolated?: boolean;
+  antiCheatReason?: string;
+  diagnosticReport: string;
+  evaluatedAt: string;
+}
+
+export type PlatformErrorCategory = 'ai' | 'scheduler' | 'api' | 'ui_lag' | 'firestore' | 'runtime' | 'network';
+
+export interface PlatformErrorLog {
+  id: string;
+  category: PlatformErrorCategory;
+  severity: 'critical' | 'warning' | 'info';
+  title: string;
+  message: string;
+  details?: string;
+  source?: string;
+  route?: string;
+  latencyMs?: number;
+  complexId?: string;
+  stack?: string;
+  createdAt: string;
+  resolved: boolean;
+  resolvedAt?: string;
+}
 
 // =========================================================================
 // Store & Rewards System (المتجر القرآني وجوائز النقاط)

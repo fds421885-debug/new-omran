@@ -198,6 +198,52 @@
         "refundRole": { "type": "string", "maxLength": 50 }
       },
       "required": ["itemId", "itemName", "pointsCost", "studentId", "studentName"]
+    },
+    "PlatformError": {
+      "title": "PlatformError",
+      "description": "Recorded AI, scheduler, database, runtime, or UI lag diagnostic error",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "category": { "type": "string", "enum": ["ai", "scheduler", "api", "ui_lag", "firestore", "runtime"] },
+        "severity": { "type": "string", "enum": ["critical", "warning", "info"] },
+        "title": { "type": "string", "maxLength": 300 },
+        "message": { "type": "string", "maxLength": 2000 },
+        "details": { "type": "string", "maxLength": 4000 },
+        "source": { "type": "string", "maxLength": 300 },
+        "complexId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string" },
+        "resolved": { "type": "boolean" },
+        "resolvedAt": { "type": "string" }
+      },
+      "required": ["id", "category", "severity", "title", "message", "createdAt"]
+    },
+    "PlacementJob": {
+      "title": "PlacementJob",
+      "description": "Resilient background AI placement grading and first-week plan job",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "complexId": { "type": "string", "maxLength": 128 },
+        "studentName": { "type": "string", "maxLength": 200 },
+        "status": { "type": "string", "enum": ["pending", "processing", "completed", "failed"] },
+        "createdAt": { "type": "string" },
+        "completedAt": { "type": "string" },
+        "error": { "type": "string" }
+      },
+      "required": ["id", "status", "createdAt"]
+    },
+    "ScheduledJob": {
+      "title": "ScheduledJob",
+      "description": "Idempotency tracking for automated Friday, Holiday, and Quranic Day AI jobs",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "jobType": { "type": "string" },
+        "status": { "type": "string" },
+        "executedAt": { "type": "string" }
+      },
+      "required": ["id", "jobType", "executedAt"]
     }
   },
   "firestore": {
@@ -244,6 +290,18 @@
     "/store_purchases/{purchaseId}": {
       "schema": "StorePurchase",
       "description": "Store purchase audit logs"
+    },
+    "/platform_errors/{errorId}": {
+      "schema": "PlatformError",
+      "description": "Platform error monitor and UI/API lag diagnostic logs"
+    },
+    "/placement_jobs/{jobId}": {
+      "schema": "PlacementJob",
+      "description": "Background student placement analysis jobs"
+    },
+    "/scheduled_jobs/{jobId}": {
+      "schema": "ScheduledJob",
+      "description": "Automated server AI schedule run locks"
     }
   }
 }

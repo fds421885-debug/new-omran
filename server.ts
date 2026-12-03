@@ -35,6 +35,23 @@ import {
   executeAssistantTool,
   ASSISTANT_TOOLS_DEFINITIONS
 } from "./src/lib/assistantToolsService.ts";
+import {
+  executeWithKeyPoolRotation,
+  syncPoolStateFromBody,
+  loadPoolStateFromFirestore,
+  getPoolStateSnapshot,
+  resolveOrderedKeyCandidates,
+  markCandidateAndPromoteNext,
+} from "./src/server/aiKeyPoolManager.ts";
+import {
+  generateUnifiedPlacementExam,
+  evaluateRecitationWithAI,
+  processPlacementSubmissionBackground,
+} from "./src/server/placementEngine.ts";
+import {
+  runScheduledJobsCycle,
+  startServerSchedulerLoop,
+} from "./src/server/schedulerEngine.ts";
 
 dotenv.config();
 
@@ -64,6 +81,32 @@ const db = (() => {
     return getFirestore(serverFirebaseApp);
   }
 })();
+
+async function logServerPlatformError(info: {
+  category?: "ai" | "scheduler" | "api" | "ui_lag" | "firestore" | "runtime";
+  severity?: "critical" | "warning" | "info";
+  title: string;
+  message: string;
+  details?: string;
+  source?: string;
+  complexId?: string;
+}) {
+  try {
+    const id = `srv_err_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+    await setDoc(doc(db, "platform_errors", id), {
+      id,
+      category: info.category || "ai",
+      severity: info.severity || "warning",
+      title: info.title,
+      message: String(info.message || "").slice(0, 1500),
+      details: info.details ? String(info.details).slice(0, 3000) : "",
+      source: info.source || "server",
+      complexId: info.complexId || "",
+      createdAt: new Date().toISOString(),
+      resolved: false,
+    });
+  } catch {}
+}
 
 export const app = express();
 const PORT = Number(process.env.PORT) || 3000;
@@ -617,13 +660,13 @@ export function sanitizeGeminiModelName(modelName?: string): string {
   return modelName.trim();
 }
 
-function getCandidateGeminiKeys(clientKey?: string, strictKeyOnly: boolean = false): string[] {
+function getCandidateGeminiKeys(clientKey?: string, strictKeyOnly: boolean = false, complexId?: string): string[] {
+  const poolCands = resolveOrderedKeyCandidates({ clientKey, strictKeyOnly, complexId }).map((c) => c.apiKey);
+  if (strictKeyOnly) return poolCands;
   const trimmedClient = (clientKey || "").trim();
-  if (strictKeyOnly) {
-    return trimmedClient ? [trimmedClient] : [];
-  }
   const rawKeys = [
     trimmedClient,
+    ...poolCands,
     dynamicMasterApiKey,
     process.env.GEMINI_API_KEY,
   ];
@@ -663,23 +706,35 @@ function getRequestGeminiParams(req?: any): { clientKey?: string; strictKeyOnly:
 
 function hasServerGeminiKey(req?: any): boolean {
   const { clientKey, strictKeyOnly } = getRequestGeminiParams(req);
-  return getCandidateGeminiKeys(clientKey, strictKeyOnly).length > 0;
+  const complexId = req?.body?.complexId || req?.body?.student?.complexId;
+  return getCandidateGeminiKeys(clientKey, strictKeyOnly, complexId).length > 0;
 }
 
-// Endpoint to sync the Master API Key and Model configured in Developer Backup Tab
+// Endpoint to sync the Master API Key, Model, and Unlimited Key Pools configured by Developer
 app.post("/api/gemini/sync-config", (req, res) => {
   try {
-    const { apiKey, model } = req.body;
+    const { apiKey, model } = req.body || {};
     if (apiKey && typeof apiKey === 'string') {
       dynamicMasterApiKey = apiKey.trim();
     }
     if (model && typeof model === 'string') {
       dynamicMasterModel = sanitizeGeminiModelName(model);
     }
+    syncPoolStateFromBody(req.body);
     const hasActiveKey = hasServerGeminiKey();
-    return res.json({ success: true, hasActiveKey, model: dynamicMasterModel });
+    return res.json({ success: true, hasActiveKey, model: dynamicMasterModel, pool: getPoolStateSnapshot() });
   } catch (err: any) {
     return res.status(500).json({ error: err?.message || 'Sync failed' });
+  }
+});
+
+// Pool Status endpoint for Developer console
+app.get("/api/gemini/pool-status", async (_req, res) => {
+  try {
+    await loadPoolStateFromFirestore(db, true);
+    return res.json({ success: true, pool: getPoolStateSnapshot() });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err?.message });
   }
 });
 
@@ -743,7 +798,7 @@ app.post("/api/gemini/test-key", async (req, res) => {
   }
 });
 
-// General server-side Gemini generation endpoint used by OmranAIService
+// General server-side Gemini generation endpoint used by OmranAIService (with seamless pool rotation!)
 app.post("/api/gemini/generate", async (req, res) => {
   try {
     const {
@@ -754,98 +809,90 @@ app.post("/api/gemini/generate", async (req, res) => {
       jsonMode = false,
       apiKey = "",
       strictKeyOnly = false,
+      complexId = undefined,
     } = req.body || {};
 
     const headerKey = (req.headers["x-gemini-api-key"] as string) || "";
     const isStrict = Boolean(strictKeyOnly || req.headers["x-gemini-strict-key"] === "true");
-    const candidateKeys = getCandidateGeminiKeys(apiKey || headerKey, isStrict);
-    if (!prompt || candidateKeys.length === 0) {
-      return res.status(400).json({
-        error: isStrict
-          ? "المفتاح المخصص لهذه الجهة غير متوفر أو معطل حالياً — لم يتم الرجوع للمفتاح الرئيسي حفاظاً على عزل المفاتيح."
-          : "تعذر تنفيذ الطلب لعدم توفر النص أو مفتاح الخدمة",
-      });
+    if (!prompt) {
+      return res.status(400).json({ error: "تعذر تنفيذ الطلب لعدم توفر النص" });
     }
 
-    const preferredModel = sanitizeGeminiModelName(model || dynamicMasterModel || "gemini-3.8-flash");
-    const candidateModels = isStrict
-      ? [preferredModel]
-      : Array.from(new Set([
-          preferredModel,
-          "gemini-3.8-flash",
-          "gemini-3.1-flash-lite",
-          "gemini-flash-latest",
-        ]));
+    const { result, usedModel, usedCandidate, rotated } = await executeWithKeyPoolRotation({
+      db,
+      complexId,
+      clientKey: apiKey || headerKey,
+      strictKeyOnly: isStrict,
+      preferredModel: model || dynamicMasterModel || "gemini-3.8-flash",
+      onErrorLog: (info) => logServerPlatformError({ ...info, category: "ai", source: "/api/gemini/generate" }),
+      fn: async (client, m) => {
+        const config: Record<string, any> = { temperature };
+        if (systemInstruction) config.systemInstruction = systemInstruction;
+        if (jsonMode) config.responseMimeType = "application/json";
 
-    let lastError = "";
-    for (const key of candidateKeys) {
-      const client = new GoogleGenAI({
-        apiKey: key,
-        httpOptions: {
-          headers: {
-            "User-Agent": "aistudio-build",
-          },
-        },
-      });
-      for (const m of candidateModels) {
-        try {
-          const config: Record<string, any> = { temperature };
-          if (systemInstruction) config.systemInstruction = systemInstruction;
-          if (jsonMode) config.responseMimeType = "application/json";
+        const resp = await Promise.race([
+          client.models.generateContent({
+            model: m,
+            contents: prompt,
+            config,
+          }),
+          new Promise<never>((_, reject) => setTimeout(() => reject(new Error("Timeout")), 20000)),
+        ]);
+        if (!resp?.text) throw new Error("Empty model response");
+        return resp.text.trim();
+      },
+    });
 
-          const resp = await Promise.race([
-            client.models.generateContent({
-              model: m,
-              contents: prompt,
-              config,
-            }),
-            new Promise<never>((_, reject) => setTimeout(() => reject(new Error("Timeout")), 20000)),
-          ]);
-          if (resp?.text) {
-            return res.json({ text: resp.text.trim(), model: m });
-          }
-        } catch (err: any) {
-          lastError = err?.message || String(err);
-        }
-      }
-    }
-
-    return res.status(502).json({ error: lastError || "تعذر الاتصال بنموذج الذكاء الاصطناعي حالياً" });
+    return res.json({
+      text: result,
+      model: usedModel,
+      rotated,
+      usedPoolScope: usedCandidate.poolScope,
+    });
   } catch (err: any) {
-    return res.status(500).json({ error: err?.message || "حدث خطأ غير متوقع" });
+    return res.status(502).json({ error: err?.message || "تعذر الاتصال بنموذج الذكاء الاصطناعي حالياً" });
   }
 });
 
 // Helper to call Gemini with robust multi-key & multi-model fallback cascade
-async function generateGeminiContentWithFallback(aiInstance: GoogleGenAI | null, contents: any, config?: any, clientKey?: string, strictKeyOnly: boolean = false): Promise<string> {
-  const models = ["gemini-3.8-flash", "gemini-3.1-flash-lite", "gemini-flash-latest"];
-  const candidateKeys = getCandidateGeminiKeys(clientKey, strictKeyOnly);
-  if (strictKeyOnly && candidateKeys.length === 0) return "";
-  const clients: GoogleGenAI[] = candidateKeys.length > 0
-    ? candidateKeys.map((k) => new GoogleGenAI({
-        apiKey: k,
-        httpOptions: { headers: { "User-Agent": "aistudio-build" } },
-      }))
-    : (aiInstance ? [aiInstance] : [getEffectiveGenAI()]);
-
-  for (const client of clients) {
-    for (const model of models) {
-      try {
+async function generateGeminiContentWithFallback(
+  aiInstance: GoogleGenAI | null,
+  contents: any,
+  config?: any,
+  clientKey?: string,
+  strictKeyOnly: boolean = false,
+  complexId?: string
+): Promise<string> {
+  try {
+    const { result } = await executeWithKeyPoolRotation({
+      db,
+      complexId,
+      clientKey,
+      strictKeyOnly,
+      onErrorLog: (info) => logServerPlatformError({ ...info, category: "ai", source: "generateGeminiContentWithFallback" }),
+      fn: async (client, model) => {
         const resp = await Promise.race([
           client.models.generateContent({
             model,
             contents,
             config,
           }),
-          new Promise<never>((_, reject) => setTimeout(() => reject(new Error("Timeout")), 15000)),
+          new Promise<never>((_, reject) => setTimeout(() => reject(new Error("Timeout")), 16000)),
         ]);
+        if (!resp?.text) throw new Error("Empty response");
+        return resp.text.trim();
+      },
+    });
+    return result;
+  } catch {
+    if (aiInstance && !strictKeyOnly) {
+      try {
+        const resp = await aiInstance.models.generateContent({ model: "gemini-3.8-flash", contents, config });
         if (resp?.text) return resp.text.trim();
-      } catch (err: any) {
-        console.warn(`[Gemini Fallback] Model ${model} note:`, err?.status || err?.message?.slice(0, 80));
-      }
+      } catch {}
     }
+    return "";
   }
-  return "";
 }
 
 // Helper for realistic fallback when Gemini key is not set or network issue
@@ -1598,8 +1645,8 @@ app.post("/api/gemini/generate-tomorrow-plan", async (req, res) => {
 - هل تعذر عليه التسميع اليوم (لم يسمع): ${didNotRecite ? "نعم" : "لا"}
 - أخطاء التسميع المرصودة في المصحف اليوم:
 ${errorsCount > 0 ? ayahErrors.map((e: any) => `- سورة ${e.surahName || e.surahNumber} آية ${e.ayahNumber} (تكرر الخطأ ${e.errorCount} مرات)`).join('\n') : "لا توجد أخطاء اليوم، أداء متقن 100%"}
-- تاريخ التقييمات السابقة (آخر الجلسات):
-${(evaluationsHistory || []).slice(0, 3).map((h: any) => `- تاريخ ${h.date}: درجة ${h.score || 10}/10، ملاحظات: ${h.notes || 'طيبة'}`).join('\n') || "جلسات سابقة منتظمة"}
+- تاريخ التقييمات والحضور السابق الكامل (${(evaluationsHistory || []).length} جلسة سابقة):
+${(evaluationsHistory || []).map((h: any) => `- تاريخ ${h.date}: درجة ${h.score || 10}/10، جديد: ${h.newAchieved || '-'}، مراجعة: ${h.reviewAchieved || '-'}، حضور: ${h.attendanceStatus || 'حاضر'}، ملاحظات: ${h.notes || 'طيبة'}`).join('\n') || "جلسات سابقة منتظمة"}
 - الحساب القرآني الدقيق للغد (حقائق قرآنية ملزمة بناءً على مصحف المدينة 604 أوجه):
   * بداية مقرر الغد للجديد: يبدأ حتماً من الآية التالية (${advanceStartAyah})
   * المقدار المقرر للغد: من سورة ${getSurahInfo(targetTomorrowPortion.fromSurah).name} آية (${targetTomorrowPortion.fromAyah}) إلى آية (${targetTomorrowPortion.toAyah}) [${targetTomorrowPortion.description}]
@@ -8468,8 +8515,151 @@ app.post("/api/gemini/adapt-student-plan", async (req, res) => {
   }
 });
 
+// =========================================================================
+// Unified Smart Placement, Tarteel-Style Akmal Evaluator, & Background Jobs
+// =========================================================================
+
+app.post("/api/placement/generate-exam", async (req, res) => {
+  try {
+    const {
+      complexId,
+      studentInitialData = {},
+      direction = "from_nas",
+      age = 12,
+      knowsTajweed = false,
+    } = req.body || {};
+
+    const quranCache = getLocalQuranCache();
+    const exam = await generateUnifiedPlacementExam({
+      db,
+      complexId,
+      studentInitialData,
+      direction,
+      age: Number(age || studentInitialData.age || 12),
+      knowsTajweed: Boolean(knowsTajweed),
+      quranCache,
+      onErrorLog: (info) => logServerPlatformError({ ...info, category: "ai", source: "/api/placement/generate-exam" }),
+    });
+    return res.json({ success: true, exam });
+  } catch (err: any) {
+    await logServerPlatformError({
+      category: "ai",
+      severity: "critical",
+      title: "فشل توليد اختبار التحديد",
+      message: err?.message || "خطأ غير متوقع",
+      source: "/api/placement/generate-exam",
+    });
+    return res.status(500).json({ success: false, error: err?.message || "تعذر توليد الاختبار" });
+  }
+});
+
+app.post("/api/placement/evaluate-recitation", async (req, res) => {
+  try {
+    const {
+      complexId,
+      expectedText = "",
+      transcript = "",
+      audioBase64,
+      mimeType,
+      endCue,
+      mode = "akmal",
+    } = req.body || {};
+
+    if (!expectedText) {
+      return res.status(400).json({ success: false, error: "النص المتوقع مطلوب للمقارنة" });
+    }
+
+    const evaluation = await evaluateRecitationWithAI({
+      db,
+      complexId,
+      expectedText,
+      transcript,
+      audioBase64,
+      mimeType,
+      endCue,
+      mode,
+      onErrorLog: (info) => logServerPlatformError({ ...info, category: "ai", source: "/api/placement/evaluate-recitation" }),
+    });
+    return res.json({ success: true, ...evaluation });
+  } catch (err: any) {
+    await logServerPlatformError({
+      category: "ai",
+      severity: "warning",
+      title: "فشل تقييم التلاوة الصوتي",
+      message: err?.message || "خطأ غير متوقع",
+      source: "/api/placement/evaluate-recitation",
+    });
+    return res.status(500).json({ success: false, error: err?.message || "تعذر تقييم التلاوة" });
+  }
+});
+
+app.post("/api/placement/submit-and-analyze", async (req, res) => {
+  try {
+    const payload = req.body || {};
+    const jobId = payload.jobId || `plc_job_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+
+    await setDoc(
+      doc(db, "placement_jobs", jobId),
+      {
+        id: jobId,
+        complexId: payload.complexId || "",
+        studentName: payload.studentInitialData?.studentName || "طالب جديد",
+        status: "processing",
+        createdAt: new Date().toISOString(),
+      },
+      { merge: true }
+    );
+
+    // Fire detached background execution so closing/disconnecting client NEVER aborts saving!
+    processPlacementSubmissionBackground({
+      db,
+      jobId,
+      payload,
+      onErrorLog: (info) => logServerPlatformError({ ...info, category: "ai", source: "/api/placement/submit-and-analyze" }),
+    }).catch(() => {});
+
+    return res.json({ success: true, jobId, status: "processing" });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err?.message || "تعذر بدء التحليل الخلفي" });
+  }
+});
+
+app.get("/api/placement/job/:jobId", async (req, res) => {
+  try {
+    const snap = await getDoc(doc(db, "placement_jobs", req.params.jobId));
+    if (!snap.exists()) {
+      return res.status(404).json({ success: false, error: "Job not found" });
+    }
+    return res.json({ success: true, job: snap.data() });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err?.message });
+  }
+});
+
+app.post("/api/scheduler/run-now", async (req, res) => {
+  try {
+    const forceJobType = req.body?.jobType as
+      | "friday_new_students"
+      | "holiday_prereturn"
+      | "quranic_day_post"
+      | undefined;
+    const out = await runScheduledJobsCycle({
+      db,
+      forceJobType,
+      onErrorLog: (info) => logServerPlatformError({ ...info, source: "/api/scheduler/run-now" }),
+    });
+    return res.json({ success: true, ...out });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err?.message });
+  }
+});
+
 // Vite middleware for development & production static serving
 async function startServer() {
+  startServerSchedulerLoop({
+    db,
+    onErrorLog: (info) => logServerPlatformError({ ...info, source: "schedulerEngine" }),
+  });
   // Ensure unknown API routes always return clean JSON instead of SPA index.html
   app.all("/api/*", (_req, res) => {
     res.status(404).json({ error: "API route not found" });

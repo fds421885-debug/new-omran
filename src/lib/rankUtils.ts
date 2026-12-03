@@ -154,6 +154,6 @@ export const SIDEBAR_NAV_GROUPS: SidebarNavGroup[] = [
   {
     id: 'governance',
     title: 'الرتب والنظام السحابي',
-    items: ['accounts', 'databases', 'backup']
+    items: ['accounts', 'databases', 'developer_ai', 'error_monitor', 'backup']
   }
 ];

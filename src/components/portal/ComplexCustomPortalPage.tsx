@@ -2866,7 +2866,11 @@ export const ComplexCustomPortalPage: React.FC<ComplexCustomPortalPageProps> = (
                 reviewedByName: 'المساعد القرآني',
                 appliedAt: new Date().toISOString(),
                 customAnswers: activeDraft.customAnswers,
-                customQuestionResponses: activeDraft.customQuestionResponses
+                customQuestionResponses: activeDraft.customQuestionResponses,
+                firstWeekPlan: newStudent.firstWeekPlan,
+                placementAssessment: newStudent.placementAssessment,
+                recommendedHalaqahId: newStudent.recommendedHalaqahId,
+                recommendedHalaqahName: newStudent.recommendedHalaqahName
               };
 
               // 1. Persist the official registration ticket application to Firestore

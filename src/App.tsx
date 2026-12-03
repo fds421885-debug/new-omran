@@ -30,7 +30,9 @@ import {
   BrainCircuit,
   RefreshCw,
   ShoppingBag,
-  X
+  X,
+  Bot,
+  Bug
 } from 'lucide-react';
 import { resolveLightTheme } from './lib/themeUtils';
 import {
@@ -63,7 +65,8 @@ import {
   StudentListeningLog,
   LibraryDocument,
   StudentRegistrationApplication,
-  DatabaseQuotaStats
+  DatabaseQuotaStats,
+  PlatformErrorLog
 } from './types';
 import {
   OmranDataService,
@@ -128,6 +131,9 @@ import { applyComplexThemeToDOM } from './lib/themeUtils';
 import { QuranAIAssistant } from './components/assistant/QuranAIAssistant';
 import { triggerComplexThemePulse, dispatchHighlightItem } from './utils/highlightHelper';
 import { ApiConfig } from './lib/apiConfig';
+import { DeveloperAITab } from './components/tabs/DeveloperAITab';
+import { DeveloperErrorMonitorTab } from './components/tabs/DeveloperErrorMonitorTab';
+import { errorMonitorService } from './lib/errorMonitorService';
 
 // Gentle Web Audio API chime for live incoming application notification
 function playGentleApplicationChime() {
@@ -521,9 +527,14 @@ export function App() {
   const lastFocusRefreshRef = useRef(0);
   const lastDomainRefreshMapRef = useRef<Record<string, number>>({});
 
+  // Developer Platform Error Monitor State
+  const [platformErrors, setPlatformErrors] = useState<PlatformErrorLog[]>([]);
+  const [dismissedCriticalErrorId, setDismissedCriticalErrorId] = useState<string | null>(null);
+
   // Immediately purge any stale legacy local data caches on startup (preserving only login token)
   useEffect(() => {
     purgeAllLocalDataCaches();
+    errorMonitorService.init();
   }, []);
 
   const triggerCloudSyncIndicator = useCallback((text = 'تحديث سحابي مباشر (Firestore)...', durationMs = 2600) => {
@@ -2600,15 +2611,47 @@ export function App() {
     }
   }, [currentUser, isSupervisor, assignedHalaqahs, activeHalaqahId, scopedHalaqahIds, scopedHalaqahs.length]);
 
-  // Guard programmer-only tabs: accounts/ranks, databases, and other settings are strictly for Programmer
+  // Subscribe to real-time platform errors for Developer Alert Banner & Badge
+  const unresolvedErrors = useMemo(
+    () => platformErrors.filter(err => !err.resolved),
+    [platformErrors]
+  );
+  const unresolvedErrorCount = unresolvedErrors.length;
+  const latestCriticalError = useMemo(
+    () =>
+      unresolvedErrors.find(
+        err => err.severity === 'critical' && err.id !== dismissedCriticalErrorId
+      ) || null,
+    [unresolvedErrors, dismissedCriticalErrorId]
+  );
+
+  // Guard programmer-only tabs: accounts/ranks, databases, developer AI, error monitor, and other settings are strictly for Programmer
   useEffect(() => {
-    if (!isDeveloper && (activeTab === 'accounts' || activeTab === 'backup' || activeTab === 'databases')) {
+    if (
+      !isDeveloper &&
+      (activeTab === 'accounts' ||
+        activeTab === 'backup' ||
+        activeTab === 'databases' ||
+        activeTab === 'developer_ai' ||
+        activeTab === 'error_monitor')
+    ) {
       setActiveTab('home');
     }
     if (activeTab === 'recordings') {
       setActiveTab('home');
     }
   }, [isDeveloper, isSupervisor, activeTab]);
+
+  useEffect(() => {
+    if (!isDeveloper) {
+      setPlatformErrors([]);
+      return;
+    }
+    const unsub = OmranDataService.subscribePlatformErrors(logs => {
+      setPlatformErrors(logs);
+    });
+    return () => unsub();
+  }, [isDeveloper]);
 
   // Helper to check whether a student has an assigned halaqah
   const isStudentAssigned = (s: Student) => {
@@ -4753,6 +4796,8 @@ export function App() {
     { id: 'library', label: 'المكتبة والأرشيف', icon: FolderArchive, badge: libraryDocs.length > 0 ? libraryDocs.length : undefined },
     ...(isDeveloper ? [
       { id: 'databases', label: 'قواعد البيانات', icon: Database },
+      { id: 'developer_ai', label: 'الذكاء الاصطناعي', icon: Bot },
+      { id: 'error_monitor', label: 'مكتشف الأخطاء', icon: Bug, badge: unresolvedErrorCount > 0 ? unresolvedErrorCount : undefined },
       { id: 'backup', label: 'أخرى', icon: Sliders }
     ] : [])
   ];
@@ -4937,6 +4982,41 @@ export function App() {
               </div>
             )}
           </div>
+
+          {isDeveloper && latestCriticalError && activeTab !== 'error_monitor' && (
+            <div
+              className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 px-4 py-3 rounded-2xl border-2 border-b-4 text-xs font-bold shadow-sm"
+              style={{
+                backgroundColor: '#FEF2F2',
+                borderColor: '#FCA5A5',
+                borderBottomColor: '#EF4444',
+                color: '#991B1B'
+              }}
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <Bug className="w-4 h-4 shrink-0 text-red-600" />
+                <span className="font-black shrink-0">تنبيه مكتشف الأخطاء ({unresolvedErrorCount}):</span>
+                <span className="truncate">{latestCriticalError.message}</span>
+              </div>
+              <div className="flex items-center gap-2 shrink-0 self-end sm:self-auto">
+                <button
+                  type="button"
+                  onClick={() => handleNavigateTab('error_monitor')}
+                  className="px-3 py-1.5 rounded-xl bg-red-600 hover:bg-red-700 text-white font-black text-[11px] cursor-pointer transition-colors"
+                >
+                  فتح مكتشف الأخطاء
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDismissedCriticalErrorId(latestCriticalError.id)}
+                  aria-label="إغلاق التنبيه"
+                  className="p-1.5 rounded-lg border border-red-200 bg-white/80 text-red-700 hover:bg-white cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
 
           {backgroundAIQueue.length > 0 && (
             <div
@@ -5260,9 +5340,11 @@ export function App() {
                 activeHalaqahId={activeHalaqahId}
                 isSupervisor={isSupervisor}
                 isDeveloper={isDeveloper}
+                settings={uiScopedSettings}
                 initialHighlightId={navMeta?.highlightId || navMeta?.itemId}
                 initialSearchQuery={navMeta?.searchQuery}
                 onUpdateComplex={handleSaveComplex}
+                onUpdateSettings={handleUpdateSettings}
                 onUpdateStudents={async (updatedStudents) => {
                   await OmranDataService.saveStudentsBatch(updatedStudents);
                   setStudents(prev => {
@@ -5287,6 +5369,23 @@ export function App() {
               />
             )}
 
+            {activeTab === 'developer_ai' && isDeveloper && (
+              <DeveloperAITab
+                complexes={complexes}
+                activeComplex={activeComplex}
+                settings={settings}
+                halaqahs={halaqahs}
+                teachers={teachers}
+              />
+            )}
+
+            {activeTab === 'error_monitor' && isDeveloper && (
+              <DeveloperErrorMonitorTab
+                activeComplex={activeComplex}
+                settings={settings}
+              />
+            )}
+
             {activeTab === 'backup' && isDeveloper && (
               <DataBackupTab
                 onRefreshAllData={loadAllData}
@@ -5298,9 +5397,6 @@ export function App() {
                 activeComplex={activeComplex}
                 settings={settings}
                 onSaveComplex={handleSaveComplex}
-                halaqahs={halaqahs}
-                students={students}
-                teachers={teachers}
               />
             )}
               </div>

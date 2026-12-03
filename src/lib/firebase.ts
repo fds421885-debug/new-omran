@@ -67,7 +67,8 @@ import {
   DatabaseRegistryFirebaseConfig,
   DatabaseRegistryEntry,
   DatabaseRegistryState,
-  DatabaseQuotaStats
+  DatabaseQuotaStats,
+  PlatformErrorLog
 } from '../types';
 import { verifyPassword } from '../utils/security';
 import { setFirestoreServerTimeOffset, parseStoreDateMs } from './storeTimeUtils';
@@ -10560,6 +10561,106 @@ export class OmranDataService {
     onProgress?.(100, `اكتمل الاستيراد بنجاح (${halaqahsImported} حلقة، ${studentsImported} طالب).`);
 
     return { halaqahsImported, studentsImported, teachersImported, totalDocs };
+  }
+
+  // =========================================================================
+  // Platform Error Monitor (مكتشف الأخطاء الشامل للمبرمج)
+  // =========================================================================
+  static async logPlatformError(entry: PlatformErrorLog): Promise<void> {
+    try {
+      const centralDb = this.getCentralDb();
+      const clean = cleanFirestoreData(entry);
+      await setDoc(doc(centralDb, 'platform_errors', entry.id), clean, { merge: true });
+    } catch {}
+  }
+
+  static async loadPlatformErrors(): Promise<PlatformErrorLog[]> {
+    try {
+      const centralDb = this.getCentralDb();
+      const snap = await safeGetDocs(collection(centralDb, 'platform_errors'), 4500);
+      const list: PlatformErrorLog[] = [];
+      snap.forEach(d => {
+        const data = d.data() as PlatformErrorLog;
+        if (data?.id && data?.title) list.push(data);
+      });
+      return list.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+    } catch {
+      return [];
+    }
+  }
+
+  static subscribePlatformErrors(callback: (errors: PlatformErrorLog[]) => void): () => void {
+    try {
+      const centralDb = this.getCentralDb();
+      return onSnapshot(
+        collection(centralDb, 'platform_errors'),
+        snap => {
+          const list: PlatformErrorLog[] = [];
+          snap.forEach(d => {
+            const data = d.data() as PlatformErrorLog;
+            if (data?.id && data?.title) list.push(data);
+          });
+          list.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+          callback(list);
+        },
+        () => {}
+      );
+    } catch {
+      return () => {};
+    }
+  }
+
+  static async resolvePlatformError(errorId: string, resolved: boolean = true): Promise<void> {
+    try {
+      const centralDb = this.getCentralDb();
+      await setDoc(
+        doc(centralDb, 'platform_errors', errorId),
+        cleanFirestoreData({
+          resolved,
+          resolvedAt: resolved ? new Date().toISOString() : undefined
+        }),
+        { merge: true }
+      );
+    } catch {}
+  }
+
+  static async clearResolvedPlatformErrors(): Promise<void> {
+    try {
+      const centralDb = this.getCentralDb();
+      const snap = await safeGetDocs(collection(centralDb, 'platform_errors'), 4500);
+      const deletions: Promise<any>[] = [];
+      snap.forEach(d => {
+        const data = d.data() as PlatformErrorLog;
+        if (data?.resolved) {
+          deletions.push(deleteDoc(doc(centralDb, 'platform_errors', d.id)));
+        }
+      });
+      await Promise.allSettled(deletions);
+    } catch {}
+  }
+
+  static async getPlacementJob(jobId: string): Promise<any | null> {
+    try {
+      const centralDb = this.getCentralDb();
+      const snap = await safeGetDoc(doc(centralDb, 'placement_jobs', jobId), 4500);
+      if (snap && snap.exists()) return snap.data();
+    } catch {}
+    return null;
+  }
+
+  static subscribePlacementJob(jobId: string, callback: (job: any) => void): () => void {
+    try {
+      const centralDb = this.getCentralDb();
+      return onSnapshot(
+        doc(centralDb, 'placement_jobs', jobId),
+        snap => {
+          if (snap && snap.exists()) callback(snap.data());
+        },
+        () => {}
+      );
+    } catch {
+      return () => {};
+    }
   }
 }
 

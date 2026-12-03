@@ -19,6 +19,7 @@ import {
 } from '../../types';
 import { OmranDataService } from '../../lib/firebase';
 import { AIStudentPlacementInterview } from '../portal/AIStudentPlacementInterview';
+import { resolveLightTheme } from '../../lib/themeUtils';
 
 interface StudentAIPlacementModalProps {
   isOpen: boolean;
@@ -50,6 +51,7 @@ export const StudentAIPlacementModal: React.FC<StudentAIPlacementModalProps> = (
   onPlacedInWaitingList
 }) => {
   const targetComplex = complexes.find(c => c.id === studentInitialData.complexId) || complexes[0] || null;
+  const lightTheme = resolveLightTheme(targetComplex?.theme);
 
   // Local Form state for initial details (if not provided)
   const [formName, setFormName] = useState(studentInitialData.name || '');
@@ -143,27 +145,46 @@ export const StudentAIPlacementModal: React.FC<StudentAIPlacementModalProps> = (
         />
       ) : (
         /* Introductory Step (Only shown if studentInitialData.name was empty) */
-        <div className="fixed inset-0 z-[99999] bg-black/85 backdrop-blur-md flex items-center justify-center p-3 sm:p-5 overflow-y-auto" dir="rtl">
-          <div className="relative w-full max-w-lg bg-[#022c22] border-2 border-amber-400/60 rounded-3xl shadow-2xl overflow-hidden flex flex-col my-auto transition-all animate-fadeIn">
+        <div className="fixed inset-0 z-[99999] bg-black/70 backdrop-blur-md flex items-center justify-center p-3 sm:p-5 overflow-y-auto" dir="rtl">
+          <div
+            className="relative w-full max-w-lg border-2 border-b-4 rounded-3xl shadow-2xl overflow-hidden flex flex-col my-auto transition-all"
+            style={{
+              backgroundColor: lightTheme.card,
+              borderColor: lightTheme.border,
+              borderBottomColor: lightTheme.cardShadow,
+              color: lightTheme.text
+            }}
+          >
             {/* Header */}
-            <div className="bg-gradient-to-r from-[#064e3b] via-[#022c22] to-[#064e3b] border-b border-[#065f46] px-5 py-3.5 flex items-center justify-between">
+            <div
+              className="border-b px-5 py-3.5 flex items-center justify-between"
+              style={{ backgroundColor: lightTheme.secondary, borderColor: lightTheme.border }}
+            >
               <div className="flex items-center gap-2.5">
-                <div className="w-10 h-10 rounded-2xl bg-amber-400/20 border border-amber-400/50 text-amber-300 flex items-center justify-center shadow-md">
-                  <Bot className="w-5 h-5 animate-pulse" />
+                <div
+                  className="w-10 h-10 rounded-2xl border-2 flex items-center justify-center shadow-sm"
+                  style={{
+                    backgroundColor: lightTheme.accentSoft,
+                    borderColor: lightTheme.accentSoftBorder,
+                    color: lightTheme.accent
+                  }}
+                >
+                  <Bot className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="text-base font-black text-white font-heading flex items-center gap-2">
-                    <span>المساعد القرآني الذكي لتسكين وتوجيه الطلاب</span>
+                  <h3 className="text-base font-black font-heading flex items-center gap-2" style={{ color: lightTheme.text }}>
+                    <span>تحديد المستوى والتسكين الذكي</span>
                   </h3>
-                  <p className="text-[11px] text-emerald-200">
-                    {targetComplex?.name || 'مجمع القرآن الكريم'} • مقابلة تحديد المستوى والتسكين التفاعلية
+                  <p className="text-[11px] font-bold" style={{ color: lightTheme.subtext }}>
+                    {targetComplex?.name || 'مجمع القرآن الكريم'} • تقييم تفاعلي وبناء خطة الأسبوع الأول
                   </p>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={onClose}
-                className="p-1.5 rounded-xl text-slate-400 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+                className="p-1.5 rounded-xl cursor-pointer"
+                style={{ color: lightTheme.subtext }}
               >
                 <X className="w-5 h-5" />
               </button>
@@ -171,34 +192,38 @@ export const StudentAIPlacementModal: React.FC<StudentAIPlacementModalProps> = (
 
             {/* Form Body */}
             <form onSubmit={handleStartDynamicInterview} className="p-5 sm:p-6 space-y-4 text-xs">
-              <div className="p-3.5 rounded-2xl bg-[#064e3b]/50 border border-[#065f46] space-y-1">
-                <span className="text-amber-300 font-black text-xs flex items-center gap-1.5">
+              <div
+                className="p-3.5 rounded-2xl border space-y-1"
+                style={{ backgroundColor: lightTheme.accentSoft, borderColor: lightTheme.accentSoftBorder }}
+              >
+                <span className="font-black text-xs flex items-center gap-1.5" style={{ color: lightTheme.accentInk }}>
                   <Sparkles className="w-4 h-4" />
-                  <span>مقابلة ذكية متكيفة وليست أسئلة ثابتة!</span>
+                  <span>اختبار تفاعلي وتقييم صوتي ذكي بنظام أكمل!</span>
                 </span>
-                <p className="text-[11px] text-emerald-100 font-bold leading-relaxed">
-                  سيجري المساعد الذكي حواراً تكيفياً حياً مع الطالب؛ فإذا كان خاتماً عامله معاملة الخاتم المتقن، وإذا كان طفلاً بسّط له ولعب معه، ويقيس نفسيته ويختبره اختباراً حياً لرسم خطة تثبيت دقيقة وتسكينه في الحلقة الأنسب.
+                <p className="text-[11px] font-bold leading-relaxed" style={{ color: lightTheme.subtext }}>
+                  يقيس مستوى الطالب في الحفظ والتجويد ونطق الحركات عبر التلاوة الصوتية المباشرة ويرسم خطة الأسبوع الأول آلياً.
                 </p>
               </div>
 
               {formError && (
-                <div className="p-3 rounded-xl bg-rose-500/20 border border-rose-500/40 text-rose-200 text-xs font-black">
+                <div className="p-3 rounded-xl bg-red-50 border border-red-300 text-red-700 text-xs font-black">
                   {formError}
                 </div>
               )}
 
               {/* Student Name */}
               <div className="space-y-1">
-                <label className="text-white font-black block">اسم الطالب (الاسم الثلاثي):</label>
+                <label className="font-black block">اسم الطالب (الاسم الثلاثي):</label>
                 <div className="relative">
-                  <User className="w-4 h-4 absolute right-3 top-3 text-slate-400" />
+                  <User className="w-4 h-4 absolute right-3 top-3" style={{ color: lightTheme.subtext }} />
                   <input
                     type="text"
                     required
                     value={formName}
                     onChange={e => setFormName(e.target.value)}
                     placeholder="مثال: عبد الرحمن محمد القحطاني"
-                    className="w-full bg-[#064e3b] border border-[#065f46] focus:border-amber-400 rounded-xl pr-9 pl-3 py-2.5 text-white font-bold outline-none text-xs"
+                    className="w-full border-2 rounded-xl pr-9 pl-3 py-2.5 font-bold outline-none text-xs"
+                    style={{ backgroundColor: lightTheme.inputBg, borderColor: lightTheme.border, color: lightTheme.text }}
                   />
                 </div>
               </div>
@@ -206,28 +231,30 @@ export const StudentAIPlacementModal: React.FC<StudentAIPlacementModalProps> = (
               {/* Age and Memorized Juz */}
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1">
-                  <label className="text-white font-black block">عمر الطالب (سنوات):</label>
+                  <label className="font-black block">عمر الطالب (سنوات):</label>
                   <div className="relative">
-                    <Calendar className="w-4 h-4 absolute right-3 top-3 text-slate-400" />
+                    <Calendar className="w-4 h-4 absolute right-3 top-3" style={{ color: lightTheme.subtext }} />
                     <input
                       type="number"
                       min={4}
                       max={80}
                       value={formAge}
                       onChange={e => setFormAge(Number(e.target.value))}
-                      className="w-full bg-[#064e3b] border border-[#065f46] focus:border-amber-400 rounded-xl pr-9 pl-3 py-2.5 text-white font-bold outline-none text-xs"
+                      className="w-full border-2 rounded-xl pr-9 pl-3 py-2.5 font-bold outline-none text-xs"
+                      style={{ backgroundColor: lightTheme.inputBg, borderColor: lightTheme.border, color: lightTheme.text }}
                     />
                   </div>
                 </div>
 
                 <div className="space-y-1">
-                  <label className="text-white font-black block">كم جزءاً يحفظ تقريباً؟</label>
+                  <label className="font-black block">كم جزءاً يحفظ تقريباً؟</label>
                   <div className="relative">
-                    <BookOpen className="w-4 h-4 absolute right-3 top-3 text-slate-400" />
+                    <BookOpen className="w-4 h-4 absolute right-3 top-3" style={{ color: lightTheme.subtext }} />
                     <select
                       value={formMemorizedJuz}
                       onChange={e => setFormMemorizedJuz(Number(e.target.value))}
-                      className="w-full bg-[#064e3b] border border-[#065f46] focus:border-amber-400 rounded-xl pr-9 pl-3 py-2.5 text-white font-bold outline-none text-xs cursor-pointer"
+                      className="w-full border-2 rounded-xl pr-9 pl-3 py-2.5 font-bold outline-none text-xs cursor-pointer"
+                      style={{ backgroundColor: lightTheme.inputBg, borderColor: lightTheme.border, color: lightTheme.text }}
                     >
                       <option value={1}>جزء واحد (جزء عم)</option>
                       <option value={3}>٣ أجزاء</option>
@@ -245,29 +272,31 @@ export const StudentAIPlacementModal: React.FC<StudentAIPlacementModalProps> = (
               {/* Phone and Parent */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-1">
-                  <label className="text-white font-black block">رقم الهاتف:</label>
+                  <label className="font-black block">رقم الهاتف:</label>
                   <div className="relative">
-                    <Phone className="w-4 h-4 absolute right-3 top-3 text-slate-400" />
+                    <Phone className="w-4 h-4 absolute right-3 top-3" style={{ color: lightTheme.subtext }} />
                     <input
                       type="tel"
                       required
                       value={formPhone}
                       onChange={e => setFormPhone(e.target.value)}
                       placeholder="05xxxxxxxx"
-                      className="w-full bg-[#064e3b] border border-[#065f46] focus:border-amber-400 rounded-xl pr-9 pl-3 py-2.5 text-white font-bold outline-none text-xs font-mono"
+                      className="w-full border-2 rounded-xl pr-9 pl-3 py-2.5 font-bold outline-none text-xs font-mono"
+                      style={{ backgroundColor: lightTheme.inputBg, borderColor: lightTheme.border, color: lightTheme.text }}
                       dir="ltr"
                     />
                   </div>
                 </div>
 
                 <div className="space-y-1">
-                  <label className="text-white font-black block">اسم ولي الأمر:</label>
+                  <label className="font-black block">اسم ولي الأمر:</label>
                   <input
                     type="text"
                     value={formParentName}
                     onChange={e => setFormParentName(e.target.value)}
                     placeholder="اختياري"
-                    className="w-full bg-[#064e3b] border border-[#065f46] focus:border-amber-400 rounded-xl px-3 py-2.5 text-white font-bold outline-none text-xs"
+                    className="w-full border-2 rounded-xl px-3 py-2.5 font-bold outline-none text-xs"
+                    style={{ backgroundColor: lightTheme.inputBg, borderColor: lightTheme.border, color: lightTheme.text }}
                   />
                 </div>
               </div>
@@ -276,10 +305,16 @@ export const StudentAIPlacementModal: React.FC<StudentAIPlacementModalProps> = (
               <div className="pt-2">
                 <button
                   type="submit"
-                  className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-amber-400 via-amber-300 to-amber-400 hover:brightness-110 text-slate-900 font-black text-xs sm:text-sm border-b-4 border-amber-600 shadow-xl cursor-pointer transition-all flex items-center justify-center gap-2 active:translate-y-0.5"
+                  className="w-full py-3.5 rounded-2xl font-black text-xs sm:text-sm border-2 border-b-4 shadow-md cursor-pointer transition-all flex items-center justify-center gap-2 active:translate-y-0.5"
+                  style={{
+                    backgroundColor: lightTheme.accent,
+                    borderColor: lightTheme.accent,
+                    borderBottomColor: lightTheme.accentShadow,
+                    color: lightTheme.accentText
+                  }}
                 >
-                  <BrainCircuit className="w-5 h-5 text-slate-900" />
-                  <span>بدء المقابلة الذكية التكيفية مع الطالب (AI)</span>
+                  <BrainCircuit className="w-5 h-5" />
+                  <span>بدء اختبار تحديد المستوى الذكي</span>
                   <ChevronLeft className="w-4 h-4" />
                 </button>
               </div>
